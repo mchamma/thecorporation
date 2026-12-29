@@ -1,6 +1,6 @@
-# Corporate Inc. — Browser Prototype
+# The Corporation — Browser Prototype
 
-An original, map-driven corporate strategy game. Act as CEO, build products, generate demand, manage cash and expand internationally. Corporate Inc. is a working title, not a cleared commercial name.
+An original, map-driven corporate strategy game. Act as CEO, build products, generate demand, manage cash and expand internationally. The Corporation is a working title, not a cleared commercial name.
 
 ## 1. Getting started
 

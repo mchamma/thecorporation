@@ -2,6 +2,7 @@ import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { RULES } from '../industries/consumer-electronics';
 import { presentMarkets } from './market';
 import { nextRandom, pick } from './random';
+import { resolveCase } from './scrutiny';
 import { lvl } from './tracks';
 import type { Company, GameEvent, GameState } from './types';
 
@@ -45,29 +46,17 @@ export function rollEvent(state: GameState, player: Company, events: GameEvent[]
 
     switch (kind) {
         case 'supply': {
-            const mult = 1 + 0.16 / Math.pow(2, player.supplyResilience);
             state.modifiers.push({
                 kind: 'unitCost',
-                mult,
+                mult: 1 + RULES.supply.shortageCostIncrease,
                 until: state.month + 6,
                 label: 'Component shortage'
             });
             push({
                 kind: 'bad',
                 title: 'Component shortage',
-                text: `A chip shortage raises everyone's unit costs for six months (yours by ${Math.round((mult - 1) * 100)}%).`
+                text: `A chip shortage raises everyone's unit costs by up to ${Math.round(RULES.supply.shortageCostIncrease * 100)}% for six months. Each level of Supply resilience halves it for the phones made in that region.`
             });
-            // Rivals without a second supplier feel the full shock.
-            for (const c of state.companies) {
-                if (c.isPlayer) continue;
-                state.modifiers.push({
-                    kind: 'unitCost',
-                    companyId: c.id,
-                    mult: 1.16 / mult,
-                    until: state.month + 6,
-                    label: 'Component shortage'
-                });
-            }
             break;
         }
         case 'recession':
@@ -230,6 +219,9 @@ export function resolveDecision(state: GameState, player: Company, option: numbe
             for (const id of presentMarkets(player)) player.markets[id].awareness *= 0.9;
             text = 'You denied the problem. The story keeps circulating.';
         }
+    } else if (d.id === 'scrutiny' && d.source) {
+        // The last option settles; the first contests.
+        text = resolveCase(state, player, d.source, d.amount, !accept);
     } else if (d.id === 'retailer' && d.countryId) {
         const pos = player.markets[d.countryId];
         if (accept) {

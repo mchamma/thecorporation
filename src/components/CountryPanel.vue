@@ -1,25 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
-import { DEPTS, INITIATIVE_BY_ID, LOCAL_ACTION_IDS } from '../data/initiatives';
-import { timesCompleted } from '../engine/initiatives';
 import {
     awarenessCeiling,
-    localProjectsRunning,
     countryRunningCost,
     effectiveAwareness,
     effectiveReach,
-    hasTradePromo,
-    hasAdBlitz,
     isPrimed,
     localRefPrice,
     marketPhase,
+    marketPrice,
     modifierProduct,
     PHASES,
     reachPlateau
 } from '../engine/market';
-import { RULES } from '../industries/consumer-electronics';
 import { isLarge, isRegulated, isWealthy } from '../engine/tracks';
+import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { dateLabel, money, num, pct } from '../utils/format';
 import InitiativeRow from './InitiativeRow.vue';
@@ -46,7 +42,16 @@ const rows = computed(() => {
 });
 
 const refPrice = computed(() => (game.state && def.value ? Math.round(localRefPrice(game.state, def.value)) : 0));
-const unmet = computed(() => (pos.value ? Math.max(0, pos.value.demand - pos.value.units) : 0));
+const unmet = computed(() => (pos.value ? Math.max(0, Math.floor(pos.value.demand) - pos.value.units) : 0));
+const isHome = computed(() => def.value?.id === game.player?.homeId);
+const homeName = computed(() => (game.player ? COUNTRY_BY_ID[game.player.homeId].name : ''));
+/** Units the home region shipped to the others last month. */
+const shippedOut = computed(() =>
+    game.player ? Object.values(game.player.markets).reduce((sum, m) => sum + (m.present ? m.shipped : 0), 0) : 0
+);
+function setTransfer(on: boolean) {
+    if (def.value) game.command({ type: 'setTransfer', countryId: def.value.id, on });
+}
 const conditions = computed(() =>
     (game.state?.modifiers ?? []).filter((m) => m.countryId === def.value?.id).map((m) => m.label)
 );
@@ -56,54 +61,42 @@ const phaseIndex = computed(() =>
     game.player && def.value && pos.value?.present ? PHASES.indexOf(marketPhase(game.player, def.value.id)) : -1
 );
 const awareness = computed(() => (game.player && def.value ? effectiveAwareness(game.player, def.value.id) : 0));
-const ceiling = computed(() => (game.player ? awarenessCeiling(game.player, def.value?.id) : 0));
-const plateau = computed(() => (game.player ? reachPlateau(game.player, def.value?.id) : 0));
-const blitz = computed(() => !!game.player && !!def.value && hasAdBlitz(game.player, def.value.id));
+const ceiling = computed(() => (game.player && def.value ? awarenessCeiling(game.player, def.value.id) : 0));
+const plateau = computed(() => (game.player && def.value ? reachPlateau(game.player, def.value.id) : 0));
 const awarenessTrend = computed(() => {
     const gap = ceiling.value - (pos.value?.awareness ?? 0);
     return gap > 0.01 ? '▲ rising' : gap < -0.01 ? '▼ fading' : '● steady';
 });
 const reachTrend = computed(() => ((pos.value?.reach ?? 0) < plateau.value - 0.005 ? '▲ growing' : '● at plateau'));
 const reach = computed(() => (game.player && def.value ? effectiveReach(game.player, def.value.id) : 0));
-const promo = computed(() => !!game.player && !!def.value && hasTradePromo(game.player, def.value.id));
 const primed = computed(() => !!game.player && !!def.value && isPrimed(game.player, def.value.id));
 
-// Local tier.
-const slots = computed(() => (game.player ? localProjectsRunning(game.player) : 0));
+// Price: the one setting that is made region by region.
+const globalPrice = computed(() => (game.player && def.value ? marketPrice(game.player, def.value, 0) : 0));
 const offsetLabel = computed(() => {
     const o = pos.value?.priceOffset ?? 0;
-    return o === 0 ? '(global price)' : `(${o > 0 ? '+' : '−'}${Math.abs(o) * RULES.priceOffsetStep * 100}% local)`;
+    if (o === 0) return 'your global price';
+    return `${Math.abs(o) * RULES.priceOffsetStep * 100}% ${o > 0 ? 'above' : 'below'} your global price of $${globalPrice.value}`;
 });
-
-/** Local department actions in this market, with their state. */
-const localActions = computed(() => {
-    const p = game.player;
-    const id = def.value?.id;
-    if (!p || !id) return [];
-    return LOCAL_ACTION_IDS.map((a) => ({
-        def: INITIATIVE_BY_ID[a],
-        active: p.active.find((x) => x.defId === a && x.countryId === id),
-        done: timesCompleted(p, a, id) > 0 && !INITIATIVE_BY_ID[a].temporary
-    }));
+const versusBuyers = computed(() => {
+    if (!pos.value || !refPrice.value) return '';
+    const gap = pos.value.price / refPrice.value - 1;
+    if (Math.abs(gap) < 0.02) return 'in line with what buyers expect';
+    return `${pct(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} what buyers expect`;
 });
+function setOffset(e: Event) {
+    if (!def.value) return;
+    game.command({
+        type: 'setPriceOffset',
+        countryId: def.value.id,
+        offset: Number((e.target as HTMLInputElement).value)
+    });
+}
 const traitHelp = {
     wealth: 'Wealthy markets respond best to Online ads, Retail partners and Engineering; emerging markets to Distributors, Performance and Emerging-market operations.',
     size: 'Large markets respond best to Mass media.',
-    regulated: 'Needs Compliance level 2 before you can enter.'
+    regulated: 'Needs Compliance level 2 before you can enter. Other regions need level 1.'
 };
-const inPlace = computed(() => localActions.value.filter((x) => x.active || x.done));
-/** One button per department: how many of its local actions are done or running here. */
-const localDepts = computed(() =>
-    DEPTS.map((d) => {
-        const mine = localActions.value.filter((x) => x.def.dept === d.id);
-        return {
-            ...d,
-            total: mine.length,
-            done: mine.filter((x) => x.done).length,
-            running: mine.some((x) => x.active)
-        };
-    })
-);
 const playing = computed(() => game.state?.status === 'playing');
 
 const news = computed(() =>
@@ -118,7 +111,14 @@ const news = computed(() =>
     <aside v-if="def && pos" class="panel country">
         <header>
             <div>
-                <h2>{{ def.name }} <span v-if="def.id === game.player?.homeId" title="Headquarters">★</span></h2>
+                <h2>
+                    {{ def.name }}
+                    <span
+                        v-if="def.id === game.player?.homeId"
+                        :title="game.player.hq ? `Headquarters: ${game.player.hq}` : 'Headquarters'"
+                        >★</span
+                    >
+                </h2>
                 <div class="sub">
                     Demand {{ num(game.state!.demand[def.id] ?? def.marketSize) }} units/mo · growth
                     {{ pct(def.growth, 1) }}/yr
@@ -164,9 +164,9 @@ const news = computed(() =>
             <div class="gauge">
                 <div class="gauge-line">
                     <span
-                        >Awareness <b>{{ pct(awareness) }}</b><span v-if="blitz"> ⚡</span></span
+                        >Awareness <b>{{ pct(awareness) }}</b></span
                     >
-                    <span class="muted small">{{ blitz ? 'ad blitz running' : awarenessTrend }}</span>
+                    <span class="muted small">{{ awarenessTrend }}</span>
                 </div>
                 <span class="meter" :title="`Awareness is heading to ${pct(ceiling)}`">
                     <i :style="{ width: awareness * 100 + '%' }"></i>
@@ -176,9 +176,9 @@ const news = computed(() =>
             <div class="gauge">
                 <div class="gauge-line">
                     <span
-                        >Distribution reach <b>{{ pct(reach) }}</b><span v-if="promo"> ⚡</span></span
+                        >Distribution reach <b>{{ pct(reach) }}</b></span
                     >
-                    <span class="muted small">{{ promo ? 'trade promotion running' : reachTrend }}</span>
+                    <span class="muted small">{{ reachTrend }}</span>
                 </div>
                 <span class="meter" :title="`Reach can grow to ${pct(plateau)}`">
                     <i :style="{ width: reach * 100 + '%' }"></i>
@@ -194,9 +194,47 @@ const news = computed(() =>
                     <label>Profit</label><b :class="{ neg: pos.profit < 0 }">{{ money(pos.profit) }}/mo</b>
                 </div>
             </div>
+        </section>
+
+        <section v-if="pos.present">
+            <h3>Supply here</h3>
+            <div class="grid2">
+                <div class="stat">
+                    <label>Factory here</label><b>{{ pos.capacity ? num(pos.capacity) + ' units/mo' : 'None' }}</b>
+                </div>
+                <div class="stat">
+                    <label>Made last month</label><b>{{ num(pos.produced) }}</b>
+                </div>
+                <div class="stat">
+                    <label>Stock here</label><b>{{ num(pos.inventory) }}</b>
+                </div>
+                <div v-if="isHome" class="stat">
+                    <label>Shipped to other regions</label><b>{{ num(shippedOut) }}</b>
+                </div>
+                <div v-else class="stat">
+                    <label>Shipped in from {{ homeName }}</label
+                    ><b>{{ num(pos.shipped) }}</b>
+                </div>
+            </div>
+            <label v-if="!isHome" class="check">
+                <input
+                    id="region-transfer"
+                    type="checkbox"
+                    :checked="pos.transfer"
+                    @change="setTransfer(($event.target as HTMLInputElement).checked)"
+                />
+                Ship from {{ homeName }} when this region runs short (${{ RULES.supply.shippingCostPerUnit }} a phone)
+            </label>
             <p v-if="unmet > 0 && game.state!.month > 0" class="warn">
-                ⚠ {{ num(unmet) }} units of demand went unserved last month. You are out of stock — expand capacity
-                (Operations) or raise the price in the local Growth menu.
+                ⚠ {{ num(unmet) }} units of demand went unserved last month.
+                <template v-if="isHome">Expand the factory here (Operations) or raise the price below.</template>
+                <template v-else-if="pos.transfer">
+                    {{ homeName }} had no spare stock to send. Expand a factory, here or at home, or raise the price
+                    below.
+                </template>
+                <template v-else
+                    >Build a factory here (Operations), switch shipping on, or raise the price below.</template
+                >
             </p>
         </section>
 
@@ -212,38 +250,29 @@ const news = computed(() =>
         </section>
 
         <section v-if="pos.present">
-            <h3>Local departments · {{ slots }}/{{ RULES.maxLocalProjects }} project teams busy</h3>
-            <div class="local-depts">
-                <button
-                    v-for="d in localDepts"
-                    :key="d.id"
+            <h3>Price here</h3>
+            <div class="price">
+                <label for="region-price">
+                    <b class="big-num">${{ pos.price }}</b>
+                    <span class="muted"> · {{ offsetLabel }}</span>
+                </label>
+                <input
+                    id="region-price"
+                    type="range"
+                    :min="-RULES.maxPriceOffset"
+                    :max="RULES.maxPriceOffset"
+                    step="1"
+                    :value="pos.priceOffset"
                     :disabled="!playing"
-                    :aria-label="`Local ${d.name}: ${d.done} of ${d.total} in place`"
-                    @click="game.openLocal(d.id)"
-                >
-                    <span class="ico">{{ d.icon }}</span>
-                    <span>{{ d.name }}</span>
-                    <span class="muted">{{ d.running ? '⚡ ' : '' }}{{ d.done }}/{{ d.total }}</span>
-                </button>
-            </div>
-            <div class="act">
-                <div class="act-line">
-                    <span class="grow">Price</span>
-                    <span>
-                        <b>${{ pos.price }}</b> <span class="muted">{{ offsetLabel }}</span>
-                    </span>
+                    @input="setOffset"
+                />
+                <div class="scale muted small">
+                    <span>${{ marketPrice(game.player!, def, -RULES.maxPriceOffset) }}</span>
+                    <span>${{ globalPrice }}</span>
+                    <span>${{ marketPrice(game.player!, def, RULES.maxPriceOffset) }}</span>
                 </div>
             </div>
-            <div v-for="b in inPlace" :key="b.def.id" class="act">
-                <div class="act-line">
-                    <span class="grow">{{ b.def.name }}</span>
-                    <span v-if="b.active" class="muted">{{ b.active.monthsLeft }} mo left</span>
-                    <span v-else class="done">✓ In place</span>
-                </div>
-                <span v-if="b.active" class="progress">
-                    <i :style="{ width: (1 - b.active.monthsLeft / b.active.total) * 100 + '%' }"></i>
-                </span>
-            </div>
+            <p class="muted small">Buyers here expect about ${{ refPrice }}: you are {{ versusBuyers }}.</p>
         </section>
 
         <section>

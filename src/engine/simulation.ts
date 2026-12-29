@@ -1,14 +1,17 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { PLAYER_COLOR, RIVALS, RULES } from '../industries/consumer-electronics';
 import { seedFunds, validShares, zeroBudgets } from './budget';
+import { checkAdvisor } from './advisor';
 import { runCompetitors } from './competition';
+import { updateBoard } from './board';
 import { resolveDecision, rollEvent } from './events';
 import { closeMonth, emptyFinancials, repayLoan, takeLoan } from './finance';
 import { progressInitiatives, startInitiative } from './initiatives';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
 import { updateScrutiny } from './scrutiny';
-import { lvl } from './tracks';
+import { hire, layOff, openTeams, progressTraining, train } from './staff';
+import { launchIpo, payDividend, updateStock } from './stock';
 import type { CommandResult, Company, DeptBudgets, GameCommand, GameEvent, GameState, TickResult } from './types';
 
 const MAX_LOG = 300;
@@ -27,6 +30,11 @@ function makeCompany(
     home.awareness = RULES.homeAwareness;
     home.reach = RULES.homeReach;
     home.enteredMonth = -18;
+    // The player's factories are regional; the first one is at home. Rivals run one pooled factory.
+    if (isPlayer) {
+        home.capacity = RULES.startCapacity;
+        home.forecast = Math.round(RULES.startCapacity * 0.8);
+    }
     const company: Company = {
         id,
         name,
@@ -50,6 +58,9 @@ function makeCompany(
         lastFunded: zeroBudgets(),
         spent: zeroBudgets(),
         supplyResilience: 0,
+        staff: {},
+        skill: {},
+        training: {},
         scrutiny: { regulators: 0, lawsuits: 0, auditors: 0 },
         forecast: Math.round(RULES.startCapacity * 0.8),
         product: { generation: 1, baseAppeal: appeal, ageMonths: 6 },
@@ -65,14 +76,16 @@ function makeCompany(
         bankrupt: false
     };
     home.price = marketPrice(company, COUNTRY_BY_ID[homeId]);
+    openTeams(company);
     return company;
 }
 
-export function createGame(opts: { seed: number; homeId: string; name?: string }): GameState {
+export function createGame(opts: { seed: number; homeId: string; name?: string; hq?: string }): GameState {
     const homeId = COUNTRY_BY_ID[opts.homeId] ? opts.homeId : 'na';
     const companies = [
         makeCompany('player', opts.name?.trim() || 'Your Corporation', PLAYER_COLOR, true, homeId, RULES.startAppeal)
     ];
+    if (opts.hq) companies[0].hq = opts.hq;
     const taken = new Set([homeId]);
     for (const r of RIVALS) {
         const home = r.homes.find((h) => !taken.has(h))!;
@@ -80,7 +93,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string }
         companies.push(makeCompany(r.id, r.name, r.color, false, home, r.appeal));
     }
     const state: GameState = {
-        version: 7,
+        version: 17,
         seed: opts.seed,
         rng: opts.seed | 0,
         month: 0,
@@ -89,13 +102,24 @@ export function createGame(opts: { seed: number; homeId: string; name?: string }
         demand: {},
         modifiers: [],
         pending: null,
+        warning: null,
+        advisor: { fired: [], streaks: {} },
+        board: { sentiment: RULES.board.start, furiousMonths: 0 },
+        stock: {
+            price: RULES.stock.startPrice,
+            shares: RULES.stock.shares,
+            public: false,
+            ipoMonth: null,
+            dividends: 0,
+            above: 0
+        },
         budgetDue: true,
         log: [
             {
                 month: 0,
                 kind: 'info',
                 title: 'Day one',
-                text: `You are CEO. Your first phone is selling at home in ${COUNTRY_BY_ID[homeId].name}.`,
+                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is selling at home in ${COUNTRY_BY_ID[homeId].name}.`,
                 countryId: homeId
             }
         ],
@@ -135,6 +159,13 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             pos.price = marketPrice(player, country);
             return null;
         }
+        case 'setTransfer': {
+            const pos = player.markets[cmd.countryId];
+            if (!pos || !pos.present) return 'Not operating in this market';
+            if (cmd.countryId === player.homeId) return 'The home region ships out, not in';
+            pos.transfer = !!cmd.on;
+            return null;
+        }
         case 'setBudgets': {
             const shares = validShares(cmd.shares);
             if (typeof shares === 'string') return shares;
@@ -147,8 +178,22 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             return takeLoan(player, cmd.amount);
         case 'repay':
             return repayLoan(player, cmd.amount);
+        case 'hire':
+            return hire(player, cmd.team);
+        case 'layOff':
+            return layOff(state, player, cmd.team);
+        case 'train':
+            return train(player, cmd.team);
+        case 'launchIpo':
+            return launchIpo(state, player);
+        case 'payDividend':
+            return payDividend(state, player, cmd.amount);
         case 'resolveDecision':
             return resolveDecision(state, player, cmd.option);
+        case 'dismissWarning':
+            if (!state.warning) return 'No warning to dismiss';
+            state.warning = null;
+            return null;
     }
 }
 
@@ -169,6 +214,7 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     // 1. Player commands. An unanswered decision defaults to its cautious last option.
     for (const cmd of commands) applyTo(state, cmd);
     if (state.pending) resolveDecision(state, player, state.pending.options.length - 1);
+    state.warning = null;
     // Budgets never set on day one: the default shares apply.
     state.budgetDue = false;
 
@@ -177,12 +223,13 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     // 2. Competitor decisions, then initiative progress and completions.
     runCompetitors(state);
     progressInitiatives(state, events);
+    progressTraining(state, events);
 
     // 3. Product ageing, organic market growth and expiring modifiers.
     state.modifiers = state.modifiers.filter((m) => m.until >= state.month);
     for (const c of state.companies) {
         c.product.ageMonths += 1;
-        if (!c.bankrupt) growMarkets(c, !c.isPlayer && lvl(player, 'legal') >= 3 ? player : undefined);
+        if (!c.bankrupt) growMarkets(c, c.isPlayer ? undefined : player);
     }
 
     // Regulators, law firms and auditors react to how big and exposed the player has become.
@@ -209,13 +256,19 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
 
     // 8. Events, KPIs and outcome.
     rollEvent(state, player, events);
+    updateStock(state, player);
     state.history.push({
         cash: player.cash,
         revenue: player.last.revenue,
+        cogs: player.last.cogs,
+        units: player.last.unitsSold,
+        price: state.stock.price,
         profit: player.last.profit,
         shares: state.companies.map((c) => globalShare(state, c))
     });
     evaluateOutcome(state);
+    if (state.status === 'playing') updateBoard(state, player, events);
+    if (state.status === 'playing') checkAdvisor(state, player, events);
 
     state.log.push(...events);
     if (state.log.length > MAX_LOG) state.log = state.log.slice(-MAX_LOG);

@@ -15,7 +15,9 @@ describe.runIf(import.meta.env.VITE_BALANCE)('balance report', () => {
                             `${c.name.slice(0, 6)} sh=${(globalShare(s, c) * 100).toFixed(1)}% mk=${presentMarkets(c).length} cash=${(c.cash / 1e6).toFixed(1)}M debt=${(c.debt / 1e6).toFixed(1)}M cap=${c.capacity} g${c.product.generation}${c.bankrupt ? ' BUST' : ''}`
                     )
                     .join(' | ');
-                console.log(`home=${home} seed=${seed} ${s.status} m=${s.month} :: ${line}`);
+                console.log(
+                    `home=${home} seed=${seed} ${s.status} m=${s.month} $${s.stock.price} ipo=${s.stock.ipoMonth} div=${(s.stock.dividends / 1e6).toFixed(0)}M board=${Math.round(s.board.sentiment)} staff=${Object.values(s.companies[0].staff).join('/')} :: ${line}`
+                );
             }
         }
     });

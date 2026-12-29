@@ -1611,3 +1611,327 @@ button.scrutiny-kpi {
         color: var(--band);
     }
 }
+
+.modal.warning {
+    border-color: #e8772e;
+
+    .eyebrow {
+        margin: 0 0 4px;
+        color: #e8772e;
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+}
+
+/* Executive dashboard */
+.modal.dash {
+    width: min(880px, calc(100vw - 24px));
+
+    .report-grid h3 .small {
+        font-weight: 400;
+        margin-left: 6px;
+    }
+
+    .report-grid th {
+        padding: 2px 0 4px;
+        font-size: 11px;
+        font-weight: 600;
+        text-align: left;
+
+        &.r {
+            text-align: right;
+        }
+    }
+
+    .report-grid td.r + td.r {
+        width: 28%;
+    }
+
+    .dir {
+        font-size: 9px;
+        margin-right: 3px;
+
+        &.up {
+            color: var(--good);
+        }
+
+        &.down {
+            color: var(--bad);
+        }
+    }
+
+    .card {
+        margin-bottom: 10px;
+    }
+}
+
+.dash-tiles {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin-bottom: 10px;
+
+    &.three {
+        grid-template-columns: repeat(3, 1fr);
+        margin-bottom: 0;
+    }
+
+    .tile {
+        display: grid;
+        gap: 2px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        min-width: 0;
+
+        label {
+            font-size: 11px;
+            color: var(--ink-2);
+        }
+
+        b {
+            font-size: 18px;
+        }
+
+        small {
+            font-weight: 400;
+            font-size: 12px;
+        }
+
+        &.met label {
+            color: var(--good);
+        }
+    }
+}
+
+@media (max-width: 760px) {
+    .dash-tiles {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.dash-tiles .tile[class*='band'] {
+    border-left: 3px solid var(--band);
+}
+
+.modal.dash .budgets {
+    overflow-x: auto;
+}
+
+/* Board sentiment */
+button.board-kpi {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    .face {
+        font-size: 18px;
+        line-height: 1;
+    }
+}
+
+.board-card {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+
+    &.mood0,
+    &.mood1 {
+        border-color: var(--bad);
+    }
+
+    .board-face {
+        font-size: 48px;
+        line-height: 1;
+    }
+
+    .board-main {
+        flex: 1;
+        min-width: 0;
+    }
+
+    h3 {
+        margin: 0 0 2px;
+    }
+
+    .board-factors {
+        list-style: none;
+        margin: 8px 0;
+        padding: 0;
+        font-size: 13px;
+        display: grid;
+        gap: 3px;
+
+        b {
+            display: inline-block;
+            min-width: 34px;
+            font-variant-numeric: tabular-nums;
+        }
+    }
+
+    .mood-scale {
+        display: flex;
+        gap: 6px;
+        font-size: 18px;
+
+        span {
+            opacity: 0.3;
+            filter: grayscale(1);
+        }
+
+        span.on {
+            opacity: 1;
+            filter: none;
+        }
+    }
+}
+
+/* Stock, IPO and dividends */
+button.stock-kpi {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.stock-card {
+    h3 .small {
+        font-weight: 400;
+        margin-left: 6px;
+        text-transform: none;
+        letter-spacing: 0;
+    }
+
+    .checks {
+        list-style: none;
+        margin: 8px 0;
+        padding: 0;
+        display: grid;
+        gap: 3px;
+        font-size: 13px;
+
+        .mark {
+            display: inline-block;
+            width: 16px;
+            color: var(--ink-2);
+        }
+
+        li.met .mark {
+            color: var(--good);
+        }
+    }
+
+    .row {
+        align-items: center;
+        flex-wrap: wrap;
+        margin-top: 8px;
+    }
+}
+
+.chart.short {
+    height: 160px;
+}
+
+.dash-tiles {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.btn.music.off {
+    color: var(--ink-2);
+    opacity: 0.6;
+    text-decoration: line-through;
+}
+
+/* Headcount */
+.team-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    margin: 6px 0 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 13px;
+
+    .team-buttons {
+        display: flex;
+        gap: 6px;
+    }
+
+    .btn.small {
+        min-height: 32px;
+        padding: 0 10px;
+        font-size: 12px;
+    }
+}
+
+/* Region tabs in the department menus */
+.region-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+
+    button {
+        min-height: 34px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 17px;
+        background: none;
+        color: var(--ink-2);
+        font-size: 13px;
+        cursor: pointer;
+
+        &.on {
+            border-color: var(--accent);
+            background: var(--accent);
+            color: #fff;
+        }
+    }
+}
+
+.team-note {
+    margin: 4px 2px 8px;
+}
+
+.team-strip .skill {
+    white-space: nowrap;
+
+    &.s1 {
+        color: #f2c14e;
+    }
+
+    &.s2 {
+        color: #ff9f43;
+    }
+}
+
+.team-strip .skill .dim {
+    opacity: 0.25;
+}
+
+.panel.country .check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 8px 0;
+    font-size: 13px;
+    cursor: pointer;
+
+    input {
+        margin-top: 2px;
+        accent-color: var(--accent);
+    }
+}
+
+.team-buttons {
+    flex-wrap: wrap;
+}

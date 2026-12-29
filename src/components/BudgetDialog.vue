@@ -30,11 +30,10 @@ const fixedShare = computed(() => {
 const profitShare = computed(() => 100 - total.value - fixedShare.value);
 
 const HINTS: Record<Dept, string> = {
-    growth: 'Advertising, word of mouth and sales channels, market entries and local promotions. Also pays advertising upkeep every month.',
-    product: 'Engineering, performance, ecosystem and new phone generations, plus localization and service centres.',
-    operations:
-        'Cost engineering, hubs, automation, supply resilience, capacity, local distribution centres and plants.',
-    governance: 'Compliance, legal and audit, plus local incentive deals and customer financing.'
+    growth: 'Advertising, word of mouth and sales channels, and market entries. Also pays advertising upkeep every month.',
+    product: 'Engineering, performance, ecosystem and new phone generations.',
+    operations: 'Cost engineering, hubs, automation, supply resilience and capacity.',
+    governance: 'Compliance, legal and audit.'
 };
 const marketingNote = computed(() => {
     const cost = marketingCost(p.value);

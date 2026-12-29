@@ -9,6 +9,7 @@ import {
     timesCompleted
 } from '../engine/initiatives';
 import type { InitiativeEffect } from '../engine/types';
+import { projectEta } from '../engine/staff';
 import { useGameStore } from '../stores/game';
 import { money, num } from '../utils/format';
 
@@ -20,7 +21,10 @@ const target = computed(() => (def.value.scope === 'country' ? props.countryId :
 const active = computed(() => game.player?.active.find((a) => a.defId === props.defId && a.countryId === target.value));
 const cost = computed(() => (game.player ? initiativeCost(game.player, props.defId, target.value) : 0));
 const blocker = computed(() => (game.player ? initiativeBlocker(game.player, props.defId, target.value) : ''));
-const months = computed(() => (game.player ? initiativeDuration(game.player, props.defId) : def.value.duration));
+const months = computed(() =>
+    game.player ? initiativeDuration(game.player, props.defId, target.value) : def.value.duration
+);
+const left = computed(() => (game.player && active.value ? projectEta(game.player, active.value) : 0));
 const done = computed(() => (game.player ? timesCompleted(game.player, props.defId, target.value) : 0));
 const extra = computed(() =>
     props.defId === 'capacity' && game.player ? `+${num(capacityAddition(game.player))} units/mo` : ''
@@ -39,12 +43,12 @@ function start() {
                 <span v-if="done" class="chip">×{{ done }}</span>
             </div>
             <div class="init-desc">{{ def.desc }} {{ extra }}</div>
-            <div v-if="active" class="progress" :aria-label="`${active.monthsLeft} months left`">
-                <i :style="{ width: (1 - active.monthsLeft / active.total) * 100 + '%' }"></i>
+            <div v-if="active" class="progress" :aria-label="`${left} months left`">
+                <i :style="{ width: (1 - active.work / active.total) * 100 + '%' }"></i>
             </div>
             <div v-if="active" class="init-meta">
-                {{ defId === 'advertising' || defId === 'trade_promo' ? 'Running' : 'In progress' }} —
-                {{ active.monthsLeft }} mo left
+                In progress —
+                {{ left }} mo left
             </div>
             <div v-else class="init-meta">
                 {{ money(cost) }} · {{ months }} mo

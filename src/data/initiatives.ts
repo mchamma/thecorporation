@@ -1,7 +1,18 @@
+import ACTIONS from '../rules/actions.json';
+import STAFF from '../rules/staff.json';
 import type { Dept, InitiativeDef, InitiativeEffect, TrackId } from '../engine/types';
 
 const LEVEL_COST = [1, 1.8, 3];
-const LEVEL_MONTHS = [2, 3, 4];
+
+/** Skill, crew and months of each action, from src/rules/actions.json. */
+function plan(id: InitiativeEffect, index = 0): { skill: number; people: number; months: number } {
+    const rows = (ACTIONS as Record<string, { skill?: string; people: number; months: number }[]>)[id];
+    if (!rows?.length) throw new Error(`actions.json has no entry for ${id}`);
+    const row = rows[Math.min(index, rows.length - 1)];
+    const skill = row.skill ? STAFF.skills.findIndex((k) => k.name === row.skill) : 0;
+    if (skill < 0) throw new Error(`actions.json: ${id} asks for an unknown skill "${row.skill}"`);
+    return { skill, people: row.people, months: row.months };
+}
 
 /** A company-wide track: three levels bought in order, each a one-off project paid from the department fund. */
 function track(
@@ -11,8 +22,7 @@ function track(
     name: string,
     desc: string,
     base: number,
-    levels: [string, string?][],
-    months: number[] = LEVEL_MONTHS
+    levels: [string, string?][]
 ): InitiativeDef {
     return {
         id,
@@ -22,21 +32,24 @@ function track(
         desc,
         scope: 'global',
         baseCost: base,
-        duration: months[0],
+        duration: plan(id).months,
+        people: plan(id).people,
+        skill: plan(id).skill,
         maxTimes: levels.length,
         levels: levels.map(([levelName, levelDesc], i) => ({
             name: levelName,
             desc: levelDesc ?? '',
             cost: Math.round((base * LEVEL_COST[i]) / 10_000) * 10_000,
-            duration: months[i]
+            duration: plan(id, i).months,
+            people: plan(id, i).people,
+            skill: plan(id, i).skill
         }))
     };
 }
 
 /**
- * Two tiers. Company-wide tracks (three levels each) and capacity are bought from the department
- * menus. Local actions (scope 'country') are started from a country: market entry, plus local
- * department actions that share a few project teams.
+ * Company-wide tracks (three levels each) and capacity are bought from the department menus.
+ * Market entry is the one action started from a region on the map.
  */
 export const INITIATIVES: InitiativeDef[] = [
     // --- Growth: how fast and how far awareness and reach spread ---
@@ -134,8 +147,7 @@ export const INITIATIVES: InitiativeDef[] = [
         'Next generation',
         'Replace the ageing phone with a successor: higher appeal and a fresh lifecycle. Half of the old stock is written off at launch.',
         1_200_000,
-        [['Generation 2'], ['Generation 3'], ['Generation 4']],
-        [6, 6, 6]
+        [['Generation 2'], ['Generation 3'], ['Generation 4']]
     ),
 
     // --- Operations: what it costs to make and run, and where you can operate cheaply ---
@@ -191,7 +203,9 @@ export const INITIATIVES: InitiativeDef[] = [
         desc: 'Add production lines: +50% capacity (at least 4,000 units a month). Raises monthly upkeep. Repeatable.',
         scope: 'global',
         baseCost: 0,
-        duration: 5
+        duration: plan('capacity').months,
+        people: plan('capacity').people,
+        skill: plan('capacity').skill
     },
 
     // --- Governance: compliance, legal and audit ---
@@ -200,11 +214,14 @@ export const INITIATIVES: InitiativeDef[] = [
         'governance',
         'Compliance',
         'Compliance',
-        'Each level cuts regulator scrutiny by 25% and makes local incentive deals 15% cheaper.',
+        'Each level cuts regulator scrutiny by 25%.',
         300_000,
         [
-            ['Compliance office', 'Market entry costs 15% less.'],
-            ['Regulatory licences', 'Unlocks the regulated markets: Asia and Africa.'],
+            [
+                'Compliance office',
+                'Unlocks expansion into new regions that are not regulated, and market entry costs 15% less.'
+            ],
+            ['Regulatory licences', 'Unlocks the regulated regions: Asia and Africa.'],
             ['Global certification', 'Market entry takes one month less.']
         ]
     ),
@@ -214,9 +231,12 @@ export const INITIATIVES: InitiativeDef[] = [
         ['Exclusive deals', "Rivals' reach grows 20% slower in markets you sell in."]
     ]),
     track('audit', 'governance', 'Audit', 'Audit', 'Each level cuts auditor scrutiny by 25%.', 300_000, [
-        ['Clean audit', 'Interest on debt falls from 9% to 6% a year.'],
-        ['Investor-grade reporting', 'Credit limit +50%.'],
-        ['Credit control', 'Customers pay faster: 20 points more of what they owe is collected each month.']
+        ['ERP system', 'One set of books lenders can trust: interest on debt falls from 9% to 6% a year.'],
+        [
+            'Internal controls',
+            'Approvals and credit checks on every sale: 20 points more of what customers owe is collected each month.'
+        ],
+        ['Big-firm external audit', 'A clean opinion from a top audit firm: credit limit +50%.']
     ]),
 
     // --- Local tier ---
@@ -227,108 +247,9 @@ export const INITIATIVES: InitiativeDef[] = [
         desc: 'Set up sales offices across the region. Reach and awareness then grow on their own over time.',
         scope: 'country',
         baseCost: 700_000,
-        duration: 5,
-        maxTimes: 1
-    },
-    {
-        id: 'advertising',
-        dept: 'growth',
-        name: 'Ad blitz',
-        desc: 'Six months of heavy local advertising. Awareness +25 points here while it runs.',
-        temporary: true,
-        scope: 'country',
-        baseCost: 220_000,
-        duration: 6
-    },
-    {
-        id: 'brand_partner',
-        dept: 'growth',
-        name: 'Local brand partnership',
-        desc: 'Sponsor a local team or celebrity. Awareness here can permanently build 10 points higher.',
-        scope: 'country',
-        baseCost: 300_000,
-        duration: 5,
-        maxTimes: 1
-    },
-    {
-        id: 'trade_promo',
-        dept: 'growth',
-        name: 'Trade promotion',
-        desc: 'Six months of retailer incentives and in-store displays. Reach +15 points here while it runs.',
-        temporary: true,
-        scope: 'country',
-        baseCost: 180_000,
-        duration: 6
-    },
-    {
-        id: 'flagship',
-        dept: 'growth',
-        name: 'Flagship stores',
-        desc: 'Your own stores in the biggest cities. Reach here can permanently grow 10 points higher.',
-        scope: 'country',
-        baseCost: 350_000,
-        duration: 5,
-        maxTimes: 1
-    },
-    {
-        id: 'localization',
-        dept: 'product',
-        name: 'Localize product',
-        desc: 'Adapt the product to local tastes and standards. Permanent appeal bonus here (+7).',
-        scope: 'country',
-        baseCost: 250_000,
-        duration: 4,
-        maxTimes: 1
-    },
-    {
-        id: 'service_centre',
-        dept: 'product',
-        name: 'Service centre',
-        desc: 'Local repairs and support. Permanent appeal bonus here (+4).',
-        scope: 'country',
-        baseCost: 200_000,
-        duration: 4,
-        maxTimes: 1
-    },
-    {
-        id: 'warehouse',
-        dept: 'operations',
-        name: 'Local distribution centre',
-        desc: 'Ship in bulk and distribute locally. Cuts the unit cost of everything sold here by 6%.',
-        scope: 'country',
-        baseCost: 300_000,
-        duration: 5,
-        maxTimes: 1
-    },
-    {
-        id: 'assembly',
-        dept: 'operations',
-        name: 'Local assembly plant',
-        desc: 'Final assembly in the country avoids duties and freight. Cuts unit cost here by a further 12%.',
-        scope: 'country',
-        baseCost: 900_000,
-        duration: 8,
-        maxTimes: 1,
-        requires: ['warehouse']
-    },
-    {
-        id: 'tax_deal',
-        dept: 'governance',
-        name: 'Investment incentives deal',
-        desc: 'Negotiate tax breaks with the local government. Cuts your running costs here by 30%.',
-        scope: 'country',
-        baseCost: 150_000,
-        duration: 3,
-        maxTimes: 1
-    },
-    {
-        id: 'customer_finance',
-        dept: 'governance',
-        name: 'Customer financing',
-        desc: 'Offer instalment plans with a local bank. Buyers here accept prices about 6% higher.',
-        scope: 'country',
-        baseCost: 200_000,
-        duration: 3,
+        duration: plan('entry').months,
+        people: plan('entry').people,
+        skill: plan('entry').skill,
         maxTimes: 1
     }
 ];
@@ -340,11 +261,6 @@ export const INITIATIVE_BY_ID = Object.fromEntries(INITIATIVES.map((i) => [i.id,
 
 /** Company-wide tracks, in menu order. */
 export const TRACKS = INITIATIVES.filter((i) => i.levels);
-
-/** Local department actions, started per country. They share the limited local project teams. */
-export const LOCAL_ACTION_IDS: InitiativeEffect[] = INITIATIVES.filter(
-    (i) => i.scope === 'country' && i.id !== 'entry'
-).map((i) => i.id);
 
 export interface ComboDef {
     id: 'viral' | 'premium' | 'lean';
@@ -380,7 +296,7 @@ export const COMBOS: ComboDef[] = [
         id: 'lean',
         dept: 'operations',
         name: 'Lean supply chain',
-        desc: 'Local distribution centres and assembly plants cost 30% less.',
+        desc: 'Capacity expansions cost 30% less.',
         needs: [
             ['cost_engineering', 2],
             ['hubs', 2]
@@ -416,4 +332,26 @@ export const TRACK_ICONS: Partial<Record<InitiativeEffect, string>> = {
     compliance: '📜',
     legal: '🛡️',
     audit: '🧾'
+};
+
+/** One icon per level of each track, in level order. Falls back to the track icon. */
+export const LEVEL_ICONS: Partial<Record<InitiativeEffect, string[]>> = {
+    online_ads: ['🔍', '📱', '🎯'],
+    mass_media: ['📰', '📺', '🏟️'],
+    word_of_mouth: ['🎁', '⭐', '🎤'],
+    retail: ['🏪', '🏬', '💎'],
+    distributors: ['📦', '🚚', '🛵'],
+    direct_store: ['🛒', '🛍️', '⚡'],
+    design: ['⚙️', '📷', '🏆'],
+    performance: ['🔋', '💪', '💰'],
+    ecosystem: ['🧩', '👥', '📲'],
+    nextgen: ['🚀', '✨', '🌟'],
+    cost_engineering: ['✂️', '🔩', '📐'],
+    emerging_ops: ['🌱', '🏷️', '🌍'],
+    hubs: ['🗂️', '🏢', '🌐'],
+    automation: ['🔧', '🤖', '🌙'],
+    supply: ['⛓️', '📦', '🗺️'],
+    compliance: ['📋', '📜', '🏅'],
+    legal: ['💡', '🔨', '✍️'],
+    audit: ['🖥️', '🔐', '🧾']
 };

@@ -58,8 +58,8 @@ function act(state: GameState, c: Company): void {
         const targets = COUNTRIES.filter((k) => !c.markets[k.id].present).slice(0, 5);
         if (targets.length) {
             const target = pick(state, targets).id;
-            // A regulated market needs licences first.
-            if (isRegulated(target) && lvl(c, 'compliance') < 2) {
+            // Any new market needs a compliance office; a regulated one needs licences too.
+            if (lvl(c, 'compliance') < (isRegulated(target) ? 2 : 1)) {
                 if (tryStart(state, c, 'compliance')) return;
             } else if (tryStart(state, c, 'entry', target)) return;
         }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { localProjectsRunning, marketingCost } from '../engine/market';
+import { MOODS, moodIndex } from '../engine/board';
 import { BAND_NAMES, SCRUTINY_KINDS } from '../engine/scrutiny';
+import { musicOn, toggleMusic } from '../services/music';
 import { scrutinyBand } from '../engine/tracks';
 import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
@@ -10,18 +11,19 @@ import { dateLabel, money, pct } from '../utils/format';
 const game = useGameStore();
 const p = computed(() => game.player!);
 const o = computed(() => game.objectives!);
-const boosts = computed(() => localProjectsRunning(p.value));
 /** The worst of the three scrutiny meters. */
 const worst = computed(() => {
     const top = [...SCRUTINY_KINDS].sort((a, b) => p.value.scrutiny[b.id] - p.value.scrutiny[a.id])[0];
     const band = scrutinyBand(p.value, top.id);
     return { name: top.name, value: Math.round(p.value.scrutiny[top.id]), band, bandName: BAND_NAMES[band] };
 });
+const mood = computed(() => MOODS[moodIndex(game.state!.board.sentiment)]);
 const monthsLeft = computed(() => RULES.totalMonths - game.state!.month);
 const SPEEDS = [
     { v: 0, label: '⏸', aria: 'Pause' },
     { v: 1, label: '1×', aria: 'Normal speed' },
-    { v: 2, label: '2×', aria: 'Double speed' }
+    { v: 2, label: '2×', aria: 'Double speed' },
+    { v: 4, label: '4×', aria: 'Four times speed' }
 ];
 </script>
 
@@ -36,52 +38,45 @@ const SPEEDS = [
             <div class="kpi">
                 <label>Cash</label><b :class="{ neg: p.cash < 500_000 }">{{ money(p.cash) }}</b>
             </div>
-            <div class="kpi">
-                <label>Revenue / mo</label><b>{{ money(p.last.revenue) }}</b>
-            </div>
-            <div class="kpi">
-                <label>Profit / mo</label><b :class="{ neg: p.last.profit < 0 }">{{ money(p.last.profit) }}</b>
-            </div>
-            <div class="kpi">
-                <label>Advertising / mo</label
-                ><b :class="{ neg: p.marketingPaused }">{{
-                    p.marketingPaused ? 'On hold' : money(marketingCost(p))
-                }}</b>
-            </div>
-            <div class="kpi">
-                <label>Local projects</label>
-                <b
-                    >{{ boosts }} <small>/ {{ RULES.maxLocalProjects }}</small></b
-                >
-            </div>
             <button
                 class="kpi scrutiny-kpi"
                 :class="'band' + worst.band"
                 :title="`Highest scrutiny: ${worst.name}. Open Governance.`"
                 @click="game.panel = 'governance'"
             >
-                <label>Scrutiny · {{ worst.name }}</label>
+                <label>Scrutiny</label>
                 <b
                     >{{ worst.value }} <small>{{ worst.bandName }}</small></b
                 >
             </button>
-            <div class="kpi goal" :class="{ met: o.shareMet }">
-                <label>Global share {{ o.shareMet ? '✓' : '' }}</label>
+            <button
+                class="kpi board-kpi"
+                :title="`The board is ${mood.name.toLowerCase()}. Open the dashboard.`"
+                @click="game.panel = 'report'"
+            >
+                <label>Board</label>
                 <b
-                    >{{ pct(o.share, 1) }} <small>/ {{ pct(RULES.victoryShare) }}</small></b
+                    ><span class="face">{{ mood.face }}</span> <small>{{ mood.name }}</small></b
                 >
-            </div>
-            <div class="kpi goal" :class="{ met: o.marketsMet }">
-                <label>Markets {{ o.marketsMet ? '✓' : '' }}</label>
+            </button>
+            <button
+                class="kpi goal stock-kpi"
+                :class="{ met: o.priceMet }"
+                :title="
+                    o.listed
+                        ? 'Listed share price. Open the dashboard.'
+                        : 'Private valuation per share. Open the dashboard.'
+                "
+                @click="game.panel = 'report'"
+            >
+                <label>Share price {{ o.priceMet ? '✓' : '' }} · {{ o.listed ? 'listed' : 'private' }}</label>
                 <b
-                    >{{ o.markets }} <small>/ {{ RULES.victoryMarkets }}</small></b
+                    >${{ o.price.toFixed(2) }} <small>/ ${{ RULES.stock.target }}</small></b
                 >
-            </div>
-            <div class="kpi goal" :class="{ met: o.streakMet }">
-                <label>Profitable months {{ o.streakMet ? '✓' : '' }}</label>
-                <b
-                    >{{ Math.min(o.streak, RULES.victoryStreak) }} <small>/ {{ RULES.victoryStreak }}</small></b
-                >
+            </button>
+            <div class="kpi">
+                <label>Global share</label>
+                <b>{{ pct(o.share, 1) }}</b>
             </div>
         </div>
 
@@ -97,8 +92,17 @@ const SPEEDS = [
                     {{ s.label }}
                 </button>
             </div>
-            <button class="btn" @click="game.panel = 'report'">Report</button>
+            <button class="btn" @click="game.panel = 'report'">Dashboard</button>
             <button class="btn" @click="game.panel = 'news'">News</button>
+            <button
+                class="btn music"
+                :class="{ off: !musicOn }"
+                :aria-pressed="musicOn"
+                :title="musicOn ? 'Music on. Click to turn it off.' : 'Music off. Click to turn it on.'"
+                @click="toggleMusic()"
+            >
+                ♪
+            </button>
             <button class="btn wide-only" @click="game.save()">Save</button>
             <button class="btn" title="Save and return to the title screen" @click="game.quit()">Menu</button>
         </div>

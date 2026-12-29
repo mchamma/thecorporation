@@ -19,10 +19,10 @@ const o = computed(() => game.objectives!);
             <p>{{ s.endReason }}</p>
             <div class="grid2 card">
                 <div class="stat">
-                    <label>Global share</label><b>{{ pct(o.share, 1) }}</b>
+                    <label>Share price</label><b>${{ o.price.toFixed(2) }}</b>
                 </div>
                 <div class="stat">
-                    <label>Markets</label><b>{{ o.markets }}</b>
+                    <label>Global share</label><b>{{ pct(o.share, 1) }}</b>
                 </div>
                 <div class="stat">
                     <label>Cash</label><b>{{ money(game.player!.cash) }}</b>
@@ -33,7 +33,7 @@ const o = computed(() => game.objectives!);
             </div>
             <div class="row">
                 <button class="btn primary" @click="game.abandon()">New game</button>
-                <button class="btn" @click="game.panel = 'report'">View report</button>
+                <button class="btn" @click="game.panel = 'report'">View dashboard</button>
             </div>
         </div>
 
@@ -49,9 +49,7 @@ const o = computed(() => game.objectives!);
                 <b>{{ opt.label }}</b>
                 <span>{{ opt.desc }}</span>
             </button>
-            <p class="muted small">
-                Time is paused until you decide. Target: {{ pct(RULES.victoryShare) }} global share.
-            </p>
+            <p class="muted small">Time is paused until you decide. Target: a ${{ RULES.stock.target }} share price.</p>
         </div>
     </div>
 </template>

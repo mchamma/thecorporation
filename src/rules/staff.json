@@ -1,0 +1,30 @@
+{
+    "startingTeam": 10,
+    "hireStep": 10,
+    "maxTeam": 100,
+    "hireCostPerPerson": 10000,
+    "severanceMonths": 2,
+    "layoffBoardPenalty": 1,
+    "maxParallelProjects": 3,
+    "maxSpeed": 2,
+    "skills": [
+        {
+            "name": "Entry Level",
+            "salaryPerMonth": 4000,
+            "trainingCostPerPerson": 0,
+            "trainingMonths": 0
+        },
+        {
+            "name": "Seasoned",
+            "salaryPerMonth": 6000,
+            "trainingCostPerPerson": 15000,
+            "trainingMonths": 3
+        },
+        {
+            "name": "Veteran",
+            "salaryPerMonth": 9000,
+            "trainingCostPerPerson": 30000,
+            "trainingMonths": 4
+        }
+    ]
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
-import { localProjectsRunning, effectiveAwareness, hasAdBlitz, isPrimed, marketPhase, PHASES } from '../engine/market';
+import { effectiveAwareness, isPrimed, marketPhase, PHASES } from '../engine/market';
 import { WorldMapRenderer, type CountryLabel } from '../rendering/worldMap';
 import { useGameStore, type MapMode } from '../stores/game';
 import { money, pct } from '../utils/format';
@@ -96,8 +96,7 @@ function update() {
             else color = ramp(pos.profit < 0 ? LOSS : GAIN, Math.abs(pos.profit) / profitScale.value);
         }
         colors[c.id] = color;
-        const boosted = pos.present && p.active.some((a) => a.countryId === c.id && a.defId !== 'entry');
-        const star = (c.id === p.homeId ? '★ ' : '') + (boosted ? '⚡ ' : '');
+        const star = c.id === p.homeId ? '★ ' : '';
         const value = valueText(c.id);
         labels[c.id] = {
             short: `${star}${c.code}`,
@@ -108,8 +107,6 @@ function update() {
     renderer.setColors(colors);
     renderer.setLabels(labels);
 }
-
-const boosts = computed(() => (game.player ? localProjectsRunning(game.player) : 0));
 
 function zoom(factor: number) {
     renderer?.zoomBy(factor);
@@ -126,8 +123,7 @@ const tipText = computed(() => {
         return isPrimed(p, def.id)
             ? `${def.name} — not entered. You sell nearby, so entry is cheaper and you start better known.`
             : `${def.name} — not entered`;
-    const blitz = hasAdBlitz(p, def.id) ? ' (ad blitz)' : '';
-    return `${def.name} — ${marketPhase(p, def.id)}: share ${pct(pos.share)}, awareness ${pct(effectiveAwareness(p, def.id))}${blitz}, profit ${money(pos.profit)}/mo`;
+    return `${def.name} — ${marketPhase(p, def.id)}: share ${pct(pos.share)}, awareness ${pct(effectiveAwareness(p, def.id))}, profit ${money(pos.profit)}/mo`;
 });
 
 onMounted(async () => {
@@ -208,7 +204,6 @@ watch(
                 </template>
                 <span class="key"><i :style="{ background: hex(AVAILABLE) }"></i>Not entered</span>
                 <span class="key"><i :style="{ background: hex(PRIMED) }"></i>Nearby</span>
-                <span v-if="boosts" class="key">⚡ Local project running</span>
             </div>
         </div>
 

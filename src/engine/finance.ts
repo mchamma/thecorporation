@@ -1,12 +1,16 @@
 import { COUNTRIES } from '../data/countries';
+import { payroll, syncRivalStaff, totalPayroll } from './staff';
+import { DEPT_IDS } from './budget';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, fundDepartments, spendFrom } from './budget';
 import { countryRunningCost, localCostFactor, marketingCost, modifierProduct } from './market';
-import { annualInterestRate, creditMult, upkeepFactor } from './tracks';
+import { lvlIn } from './tracks';
+import { annualInterestRate, collectionRate, creditMult, upkeepFactor } from './tracks';
 import type { Company, GameEvent, GameState, MonthFinancials } from './types';
 
 export function emptyFinancials(): MonthFinancials {
     return {
+        shipping: 0,
         revenue: 0,
         cogs: 0,
         opex: 0,
@@ -16,6 +20,7 @@ export function emptyFinancials(): MonthFinancials {
         productionCost: 0,
         cashOpex: 0,
         marketingCost: 0,
+        payroll: 0,
         localSavings: 0,
         initiativeSpend: 0,
         financing: 0,
@@ -48,18 +53,148 @@ export function repayLoan(company: Company, amount: number): string | null {
     return null;
 }
 
+interface Supply {
+    /** Units sold per region, and what those units cost to make (and ship). */
+    units: Record<string, number>;
+    cost: Record<string, number>;
+    production: number;
+    productionCost: number;
+    cogs: number;
+    localSavings: number;
+    shipping: number;
+}
+
+/**
+ * What a component shortage does to unit cost. Each level of Supply resilience halves the increase:
+ * the player's level is that of the region the phones are made in, a rival's is company-wide.
+ */
+export function shortageFactor(state: GameState, company: Company, regionId: string): number {
+    const raw = modifierProduct(state, 'unitCost', undefined, company.id);
+    if (raw <= 1) return raw;
+    const level = company.isPlayer ? lvlIn(company, 'supply', regionId) : company.supplyResilience;
+    return 1 + (raw - 1) / Math.pow(2, level);
+}
+
+/** What it costs the player to make one phone in a region's factory this month. */
+export function regionUnitCost(state: GameState, company: Company, regionId: string): number {
+    return Math.round(company.unitCost * localCostFactor(company, regionId) * shortageFactor(state, company, regionId));
+}
+
+/** Monthly upkeep of the company's factories (one region's, when given). */
+export function factoryUpkeep(company: Company, regionId?: string): number {
+    if (!company.isPlayer) return company.capacity * RULES.capacityUpkeep * upkeepFactor(company, company.homeId);
+    let total = 0;
+    for (const c of COUNTRIES) {
+        if (regionId && c.id !== regionId) continue;
+        total += company.markets[c.id].capacity * RULES.capacityUpkeep * upkeepFactor(company, c.id);
+    }
+    return total;
+}
+
+/** Rivals: one factory and one stock for the whole company, shared out evenly when short. */
+function pooledSupply(state: GameState, company: Company): Supply {
+    const unitCost = Math.round(company.unitCost * shortageFactor(state, company, company.homeId));
+    const wanted = COUNTRIES.reduce((sum, c) => sum + company.markets[c.id].demand, 0);
+    const production = Math.max(
+        0,
+        Math.min(company.capacity, Math.ceil(company.forecast * RULES.supply.productionBuffer) - company.inventory)
+    );
+    const available = company.inventory + production;
+    const ratio = wanted > 0 ? Math.min(1, available / wanted) : 0;
+    const out: Supply = {
+        units: {},
+        cost: {},
+        production,
+        productionCost: production * unitCost,
+        cogs: 0,
+        localSavings: 0,
+        shipping: 0
+    };
+    let sold = 0;
+    for (const c of COUNTRIES) {
+        const pos = company.markets[c.id];
+        if (!pos.present) continue;
+        const units = Math.floor(pos.demand * ratio);
+        const localUnitCost = Math.round(unitCost * localCostFactor(company, c.id));
+        out.units[c.id] = units;
+        out.cost[c.id] = units * localUnitCost;
+        out.localSavings += units * (unitCost - localUnitCost);
+        sold += units;
+    }
+    company.inventory = available - sold;
+    out.cogs = sold * unitCost - out.localSavings;
+    return out;
+}
+
+/**
+ * The player: every region has its own factory and stock. A region sells what it makes; demand it
+ * cannot meet is filled from the home region's spare stock when shipping is switched on there, at a
+ * freight cost per phone. When the home region cannot cover every request, each gets the same share.
+ */
+function regionalSupply(state: GameState, company: Company): Supply {
+    const K = RULES.supply;
+    const home = company.homeId;
+    const regions = COUNTRIES.filter((c) => company.markets[c.id].present).map((c) => c.id);
+    const out: Supply = {
+        units: {},
+        cost: {},
+        production: 0,
+        productionCost: 0,
+        cogs: 0,
+        localSavings: 0,
+        shipping: 0
+    };
+    const unitCost: Record<string, number> = {};
+    const available: Record<string, number> = {};
+    const short: Record<string, number> = {};
+    let asked = 0;
+    for (const r of regions) {
+        const pos = company.markets[r];
+        unitCost[r] = regionUnitCost(state, company, r);
+        pos.produced = Math.max(
+            0,
+            Math.min(pos.capacity, Math.ceil(pos.forecast * K.productionBuffer) - pos.inventory)
+        );
+        available[r] = pos.inventory + pos.produced;
+        const demand = Math.floor(pos.demand);
+        out.units[r] = Math.min(demand, available[r]);
+        out.cost[r] = out.units[r] * unitCost[r];
+        short[r] = r !== home && pos.transfer ? demand - out.units[r] : 0;
+        asked += short[r];
+        out.production += pos.produced;
+        out.productionCost += pos.produced * unitCost[r];
+    }
+    const spare = home in available ? available[home] - out.units[home] : 0;
+    const share = asked > 0 ? Math.min(1, spare / asked) : 0;
+    let shippedOut = 0;
+    for (const r of regions) {
+        const pos = company.markets[r];
+        pos.shipped = Math.floor(short[r] * share);
+        shippedOut += pos.shipped;
+        const freight = pos.shipped * K.shippingCostPerUnit;
+        out.units[r] += pos.shipped;
+        out.cost[r] += pos.shipped * unitCost[home] + freight;
+        out.shipping += freight;
+        pos.inventory = available[r] - (out.units[r] - pos.shipped);
+        // Plan next month for local demand; the home factory also plans for what the others asked of it.
+        pos.forecast = Math.round(0.5 * pos.forecast + 0.5 * (pos.demand + (r === home ? asked : 0)));
+    }
+    if (home in available) company.markets[home].inventory -= shippedOut;
+    for (const r of regions) out.cogs += out.cost[r];
+    out.cogs -= out.shipping;
+    company.inventory = regions.reduce((sum, r) => sum + company.markets[r].inventory, 0);
+    company.capacity = regions.reduce((sum, r) => sum + company.markets[r].capacity, 0);
+    return out;
+}
+
 /**
  * Month close for one company: produce, sell within available stock, then book revenue,
  * costs, collections and interest. Revenue and collections, and profit and cash, differ.
  */
 export function closeMonth(state: GameState, company: Company, events: GameEvent[]): void {
-    const unitCost = Math.round(company.unitCost * modifierProduct(state, 'unitCost', undefined, company.id));
     const wanted = COUNTRIES.reduce((sum, c) => sum + company.markets[c.id].demand, 0);
-
-    const production = Math.max(0, Math.min(company.capacity, Math.ceil(company.forecast * 1.1) - company.inventory));
-    const available = company.inventory + production;
-    // When stock is short, every market gets the same share of what it asked for.
-    const ratio = wanted > 0 ? Math.min(1, available / wanted) : 0;
+    const supply = company.isPlayer ? regionalSupply(state, company) : pooledSupply(state, company);
+    const { production, productionCost, cogs, localSavings, shipping } = supply;
     const order = COUNTRIES.filter((c) => company.markets[c.id].present).map((c) => ({
         c,
         price: Math.round(company.markets[c.id].price * modifierProduct(state, 'price', c.id, company.id))
@@ -72,32 +207,40 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     let unitsSold = 0;
     let revenue = 0;
     let countryCosts = 0;
-    let localSavings = 0;
     for (const { c, price } of order) {
         const pos = company.markets[c.id];
-        pos.units = Math.floor(pos.demand * ratio);
+        pos.units = supply.units[c.id] ?? 0;
         pos.revenue = pos.units * price;
         const running = countryRunningCost(c.id, company);
-        // Local warehouses and assembly make units sold here cheaper than the global unit cost.
-        const localUnitCost = Math.round(unitCost * localCostFactor(company, c.id));
-        localSavings += pos.units * (unitCost - localUnitCost);
         pos.profit = Math.round(
-            pos.revenue -
-                pos.units * localUnitCost -
-                running -
-                pos.revenue * (RULES.salesCostRate + RULES.hqRevenueRate)
+            pos.revenue - (supply.cost[c.id] ?? 0) - running - pos.revenue * (RULES.salesCostRate + RULES.hqRevenueRate)
         );
         pos.share = pos.units / (state.demand[c.id] || 1);
         unitsSold += pos.units;
         revenue += pos.revenue;
         countryCosts += running;
     }
-    company.inventory = available - unitsSold;
 
-    const productionCost = production * unitCost;
-    const cogs = unitsSold * unitCost - localSavings;
     // Each department gets its share of this month's gross margin.
     if (company.isPlayer) fundDepartments(company, revenue - cogs);
+    // Salaries come first, out of each department's fund. A fund pushed below zero must recover
+    // before that department can buy anything else.
+    if (!company.isPlayer) syncRivalStaff(company);
+    const payrollCost = totalPayroll(company);
+    if (company.isPlayer) {
+        for (const d of DEPT_IDS) {
+            const before = company.funds[d];
+            spendFrom(company, d, payroll(company, d));
+            if (before >= 0 && company.funds[d] < 0) {
+                events.push({
+                    month: state.month,
+                    kind: 'bad',
+                    title: `${d[0].toUpperCase()}${d.slice(1)} cannot cover its payroll`,
+                    text: 'Salaries were paid from cash and the department fund is overdrawn. Raise its budget share or shrink the team.'
+                });
+            }
+        }
+    }
     // Advertising upkeep comes out of the Growth fund; when that runs dry, advertising goes on hold.
     // (Rivals have no funds: their AI decides when to pause.)
     let marketing = marketingCost(company);
@@ -117,9 +260,11 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     if (company.isPlayer) spendFrom(company, 'growth', marketing);
     const cashOpex = Math.round(
         RULES.hqOverhead +
+            payrollCost +
             marketing +
             countryCosts +
-            company.capacity * RULES.capacityUpkeep * upkeepFactor(company) +
+            factoryUpkeep(company) +
+            shipping +
             revenue * (RULES.salesCostRate + RULES.hqRevenueRate)
     );
     const interest = Math.round((company.debt * annualInterestRate(company)) / 12);
@@ -127,7 +272,7 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     const profit = revenue - cogs - opex - interest;
 
     company.receivables += revenue;
-    const collections = Math.round(company.receivables * company.collectionRate);
+    const collections = Math.round(company.receivables * collectionRate(company));
     company.receivables -= collections;
     company.cash += collections + localSavings - productionCost - cashOpex - interest;
 
@@ -161,6 +306,8 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
         productionCost,
         cashOpex,
         marketingCost: marketing,
+        payroll: payrollCost,
+        shipping,
         localSavings,
         initiativeSpend: company.monthSpend,
         financing: company.monthFinancing,
@@ -171,6 +318,6 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     company.monthSpend = 0;
     company.monthFinancing = 0;
     company.pendingWriteOff = 0;
-    company.forecast = Math.round(0.5 * company.forecast + 0.5 * wanted);
+    if (!company.isPlayer) company.forecast = Math.round(0.5 * company.forecast + 0.5 * wanted);
     company.profitStreak = profit > 0 && company.cash > 0 ? company.profitStreak + 1 : 0;
 }

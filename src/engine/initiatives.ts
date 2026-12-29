@@ -1,26 +1,40 @@
 import { COUNTRY_BY_ID } from '../data/countries';
-import { LOCAL_ACTION_IDS, INITIATIVE_BY_ID } from '../data/initiatives';
+import { crewOn, openTeams, skillName, skillOf, teamFor, teamProjects, teamSize } from './staff';
+import { INITIATIVE_BY_ID } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
-import { localProjectsRunning, isPrimed, marketPrice, regionalAwareness } from './market';
+import { isPrimed, marketPrice, regionalAwareness } from './market';
 import { nextRandom } from './random';
 import { getPlayer } from './scoring';
-import { expansionFactor, hasCombo, isRegulated, lvl, scrutinyBand, sizeFactor, spilloverShare } from './tracks';
+import {
+    expansionFactor,
+    hasCombo,
+    isRegionalTrack,
+    isRegulated,
+    isWealthy,
+    lvl,
+    regionScale,
+    scrutinyBand,
+    sizeFactor,
+    spilloverShare
+} from './tracks';
 import type { ActiveInitiative, Company, GameEvent, GameState, InitiativeDef, InitiativeEffect } from './types';
 
-const CAPACITY_UNIT_COST = 220;
+const CAPACITY_UNIT_COST = RULES.supply.expansionCostPerUnit;
 const T = RULES.tracks;
 
-function key(def: InitiativeDef, countryId?: string): string {
-    return def.scope === 'country' ? `${def.id}@${countryId}` : def.id;
+function key(def: InitiativeDef, company: Company, countryId?: string): string {
+    return def.scope === 'country' || (company.isPlayer && isRegionalTrack(def)) ? `${def.id}@${countryId}` : def.id;
 }
 
 export function timesCompleted(company: Company, defId: InitiativeEffect, countryId?: string): number {
-    return company.completed[key(INITIATIVE_BY_ID[defId], countryId)] ?? 0;
+    return company.completed[key(INITIATIVE_BY_ID[defId], company, countryId)] ?? 0;
 }
 
-export function capacityAddition(company: Company): number {
-    return Math.max(4000, Math.round(company.capacity * 0.5));
+/** Units a capacity expansion adds: a share of the factory it extends (the player's are regional). */
+export function capacityAddition(company: Company, countryId?: string): number {
+    const now = company.isPlayer && countryId ? company.markets[countryId].capacity : company.capacity;
+    return Math.max(RULES.supply.minExpansionUnits, Math.round(now * RULES.supply.expansionShare));
 }
 
 /** Cost of the next step: the next level for a track, the next run for anything else. */
@@ -28,10 +42,16 @@ export function initiativeCost(company: Company, defId: InitiativeEffect, countr
     const def = INITIATIVE_BY_ID[defId];
     let cost: number;
     if (def.id === 'capacity') {
-        cost = capacityAddition(company) * CAPACITY_UNIT_COST * expansionFactor(company);
+        cost =
+            capacityAddition(company, countryId) *
+            CAPACITY_UNIT_COST *
+            expansionFactor(company, countryId ?? company.homeId);
     } else if (def.levels) {
-        const next = def.levels[Math.min(timesCompleted(company, defId), def.levels.length - 1)];
-        cost = next.cost * sizeFactor(company);
+        const next = def.levels[Math.min(timesCompleted(company, defId, countryId), def.levels.length - 1)];
+        // A regional level is priced by its region; a company-wide one by how far the company has spread.
+        cost =
+            next.cost *
+            (company.isPlayer && isRegionalTrack(def) && countryId ? regionScale(countryId) : sizeFactor(company));
     } else {
         cost = def.baseCost * (1 + (def.repeatScale ?? 0) * timesCompleted(company, defId, countryId));
         if (def.scope === 'country' && countryId) cost *= 1 + COUNTRY_BY_ID[countryId].marketSize / RULES.localCostSize;
@@ -41,21 +61,36 @@ export function initiativeCost(company: Company, defId: InitiativeEffect, countr
         if (countryId && isPrimed(company, countryId)) cost *= 1 - RULES.spilloverDiscount;
         if (lvl(company, 'compliance') >= 1) cost *= 1 - T.complianceEntryDiscount;
     }
-    if (def.id === 'tax_deal') cost *= 1 - T.complianceDealDiscount * lvl(company, 'compliance');
-    if ((def.id === 'warehouse' || def.id === 'assembly') && hasCombo(company, 'lean')) cost *= 1 - T.leanDiscount;
+    if (def.id === 'capacity' && hasCombo(company, 'lean', company.isPlayer ? countryId : undefined))
+        cost *= 1 - T.leanDiscount;
     return Math.round(cost / 1000) * 1000;
 }
 
-/** Months the next step takes for this company. */
-export function initiativeDuration(company: Company, defId: InitiativeEffect): number {
+/** The crew and months the next step is planned for. */
+export function actionPlan(
+    company: Company,
+    defId: InitiativeEffect,
+    countryId?: string
+): { skill: number; people: number; months: number } {
     const def = INITIATIVE_BY_ID[defId];
-    if (def.levels) return def.levels[Math.min(timesCompleted(company, defId), def.levels.length - 1)].duration;
-    if (def.id === 'entry' && lvl(company, 'compliance') >= 3) return Math.max(1, def.duration - 1);
-    return def.duration;
+    if (def.levels) {
+        const next = def.levels[Math.min(timesCompleted(company, defId, countryId), def.levels.length - 1)];
+        return { skill: next.skill, people: next.people, months: next.duration };
+    }
+    const faster = def.id === 'entry' && lvl(company, 'compliance') >= 3;
+    return { skill: def.skill, people: def.people, months: faster ? Math.max(1, def.duration - 1) : def.duration };
 }
 
-export function isLocalAction(defId: InitiativeEffect): boolean {
-    return LOCAL_ACTION_IDS.includes(defId);
+/**
+ * Months the next step would take this company if started now: the work (people × months) divided by
+ * the people the team could put on it alongside what it already runs.
+ */
+export function initiativeDuration(company: Company, defId: InitiativeEffect, countryId?: string): number {
+    const plan = actionPlan(company, defId, countryId);
+    if (!company.isPlayer) return plan.months;
+    const team = teamFor(company, defId, countryId);
+    const crew = crewOn(company, team, plan.people, teamProjects(company, team).length + 1);
+    return crew > 0 ? Math.max(1, Math.ceil((plan.months * plan.people) / crew - 1e-9)) : plan.months;
 }
 
 /** Returns null when the initiative can start, otherwise the reason it cannot. */
@@ -69,25 +104,33 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         if (def.id !== 'entry' && !present) return 'Enter this market first';
         if (def.id === 'entry' && isRegulated(countryId) && lvl(company, 'compliance') < 2)
             return 'Regulated market: needs Compliance level 2';
+        if (def.id === 'entry' && lvl(company, 'compliance') < 1)
+            return 'Needs Compliance level 1 before expanding abroad';
         if (def.id === 'entry' && scrutinyBand(company, 'regulators') >= 2)
             return 'Regulators have frozen new market entries (scrutiny 60+)';
     }
-    if (company.active.some((a) => a.defId === defId && a.countryId === countryId)) return 'Already in progress';
+    const regional = company.isPlayer && isRegionalTrack(def);
+    if (regional) {
+        if (!countryId || !COUNTRY_BY_ID[countryId]) return 'Pick a region';
+        if (!company.markets[countryId].present) return 'Enter this market first';
+        if (def.id === 'emerging_ops' && isWealthy(COUNTRY_BY_ID[countryId])) return 'Only for emerging regions';
+    }
+    const where = def.scope === 'country' || regional ? countryId : undefined;
+    if (company.active.some((a) => a.defId === defId && a.countryId === where)) return 'Already in progress';
     const done = timesCompleted(company, defId, countryId);
     if (def.maxTimes !== undefined && done >= def.maxTimes) return def.levels ? 'Fully upgraded' : 'Completed';
     for (const req of def.requires ?? []) {
         if (timesCompleted(company, req, countryId) < 1) return `Requires ${INITIATIVE_BY_ID[req].name}`;
     }
-    if (isLocalAction(defId)) {
-        // Local actions share a few project teams instead of the department project limit.
-        if (localProjectsRunning(company) >= RULES.maxLocalProjects)
-            return `All ${RULES.maxLocalProjects} local project teams are busy`;
-    } else {
-        const busy = company.active.filter(
-            (a) => !isLocalAction(a.defId) && INITIATIVE_BY_ID[a.defId].dept === def.dept
-        );
-        if (busy.length >= RULES.maxActivePerDept)
-            return `${def.dept} team is at capacity (${RULES.maxActivePerDept} projects)`;
+    // The team must be skilled enough for the level and big enough for the crew, and can only split itself so many ways.
+    if (company.isPlayer) {
+        const team = teamFor(company, defId, where);
+        const { skill, people: need } = actionPlan(company, defId, countryId);
+        if (skillOf(company, team) < skill)
+            return `Needs a ${skillName(skill)} team (this one is ${skillName(skillOf(company, team))})`;
+        if (teamSize(company, team) < need) return `Needs a team of ${need} (this one has ${teamSize(company, team)})`;
+        if (teamProjects(company, team).length >= RULES.staff.maxParallel)
+            return `This team is already running ${RULES.staff.maxParallel} projects`;
     }
     const cost = initiativeCost(company, defId, countryId);
     // The player's departments can only commit what is in their fund.
@@ -109,24 +152,27 @@ export function startInitiative(
     if (blocker) return blocker;
     const def = INITIATIVE_BY_ID[defId];
     const cost = initiativeCost(company, defId, countryId);
-    let months = initiativeDuration(company, defId);
+    const plan = actionPlan(company, defId, countryId);
+    let months = plan.months;
     // The player's patents slow down rival product work.
     if (!company.isPlayer && def.dept === 'product' && def.levels && lvl(getPlayer(state), 'legal') >= 1) {
-        months = Math.ceil(months * (1 + T.legalPatentDelay));
+        months *= 1 + T.legalPatentDelay;
     }
     // Lawsuits tie up the product teams.
     if (def.dept === 'product' && def.levels && scrutinyBand(company, 'lawsuits') >= 2) {
-        months = Math.ceil(months * (1 + RULES.scrutiny.projectDelay));
+        months *= 1 + RULES.scrutiny.projectDelay;
     }
     company.cash -= cost;
     company.monthSpend += cost;
     spendFrom(company, def.dept, cost);
+    const work = months * plan.people;
     company.active.push({
         uid: state.nextUid++,
         defId,
-        countryId: def.scope === 'country' ? countryId : undefined,
-        monthsLeft: months,
-        total: months,
+        countryId: def.scope === 'country' || (company.isPlayer && isRegionalTrack(def)) ? countryId : undefined,
+        work,
+        total: work,
+        people: plan.people,
         cost
     });
     return null;
@@ -134,7 +180,7 @@ export function startInitiative(
 
 function complete(state: GameState, company: Company, a: ActiveInitiative, events: GameEvent[]): void {
     const def = INITIATIVE_BY_ID[a.defId];
-    const k = key(def, a.countryId);
+    const k = key(def, company, a.countryId);
     company.completed[k] = (company.completed[k] ?? 0) + 1;
     const level = company.completed[k];
     const pos = a.countryId ? company.markets[a.countryId] : undefined;
@@ -142,45 +188,22 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
     let text = def.levels ? def.levels[level - 1].desc || def.desc : '';
 
     switch (a.defId) {
-        case 'advertising':
-            text = `The ad blitz in ${where} has ended. Awareness settles back to its usual level.`;
-            break;
-        case 'trade_promo':
-            text = `The trade promotion in ${where} has ended. Reach settles back to its usual level.`;
-            break;
-        case 'brand_partner':
-            text = `Your partnership in ${where} is live. Awareness can now build higher here.`;
-            break;
-        case 'service_centre':
-            pos!.appealBonus += RULES.local.serviceAppeal;
-            text = `The service centre in ${where} is open.`;
-            break;
-        case 'flagship':
-            text = `Flagship stores are open in ${where}. Reach can now grow higher here.`;
-            break;
-        case 'warehouse':
-            text = `The distribution centre in ${where} is running. Units sold here now cost less.`;
-            break;
-        case 'assembly':
-            text = `The assembly plant in ${where} is running. Units sold here now cost much less.`;
-            break;
-        case 'tax_deal':
-            text = `Incentives agreed in ${where}. Running costs here are lower.`;
-            break;
-        case 'customer_finance':
-            text = `Instalment plans are available in ${where}. Buyers accept higher prices.`;
-            break;
-        case 'localization':
-            pos!.appealBonus += RULES.local.localizeAppeal;
-            text = `The localized product is on shelves in ${where}.`;
-            break;
         case 'nextgen': {
             company.product = {
                 generation: company.product.generation + 1,
                 baseAppeal: Math.min(97, company.product.baseAppeal + 8 + 5 * nextRandom(state)),
                 ageMonths: 0
             };
-            const writeOff = Math.floor(company.inventory / 2);
+            let writeOff = Math.floor(company.inventory / 2);
+            if (company.isPlayer) {
+                // Half of the old stock in every regional warehouse.
+                writeOff = 0;
+                for (const m of Object.values(company.markets)) {
+                    const gone = Math.floor(m.inventory / 2);
+                    m.inventory -= gone;
+                    writeOff += gone;
+                }
+            }
             company.inventory -= writeOff;
             company.pendingWriteOff += writeOff * company.unitCost;
             text = `Generation ${company.product.generation} launched.`;
@@ -191,56 +214,63 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
             pos!.reach = Math.max(pos!.reach, RULES.entryReach * (hasCombo(company, 'viral') ? 2 : 1));
             pos!.awareness = Math.max(
                 RULES.entryAwareness,
-                spilloverShare(company) * regionalAwareness(company, a.countryId!)
+                spilloverShare(company, a.countryId!) * regionalAwareness(company, a.countryId!)
             );
             pos!.enteredMonth = state.month;
             pos!.price = marketPrice(company, COUNTRY_BY_ID[a.countryId!]);
+            // A new region comes with its three starting teams.
+            if (company.isPlayer) openTeams(company);
             text = `Now selling in ${where}. Reach and awareness will build from here.`;
             break;
         case 'capacity':
-            company.capacity += capacityAdditionFor(a.cost, company);
-            text = `Capacity is now ${company.capacity.toLocaleString('en-US')} units a month.`;
+            if (company.isPlayer && pos) {
+                const added = capacityAdditionFor(a.cost, company, a.countryId!);
+                pos.capacity += added;
+                company.capacity += added;
+                text = `The ${where} factory can now make ${pos.capacity.toLocaleString('en-US')} units a month.`;
+            } else {
+                company.capacity += capacityAdditionFor(a.cost, company, company.homeId);
+                text = `Capacity is now ${company.capacity.toLocaleString('en-US')} units a month.`;
+            }
             break;
         case 'supply':
             company.supplyResilience += 1;
             break;
         case 'cost_engineering':
-            company.unitCost = Math.round(company.unitCost * (1 - T.costEngineering));
-            text = `Unit cost is down to $${company.unitCost}.`;
-            break;
-        case 'audit':
-            if (level === 3) company.collectionRate = Math.min(0.95, company.collectionRate + T.auditCollection);
+            // The player's saving is regional and applied when units sell; a rival's is company-wide.
+            if (!company.isPlayer) company.unitCost = Math.round(company.unitCost * (1 - T.costEngineering));
             break;
     }
 
     if (!company.isPlayer && a.defId !== 'entry' && a.defId !== 'nextgen') return;
     const label =
-        def.levels && a.defId !== 'nextgen' ? `${def.name} level ${level}: ${def.levels[level - 1].name}` : def.name;
+        def.levels && a.defId !== 'nextgen'
+            ? `${def.name} level ${level}${where && a.defId !== 'entry' ? ` in ${where}` : ''}: ${def.levels[level - 1].name}`
+            : def.name;
     events.push({
         month: state.month,
-        kind: !company.isPlayer ? 'rival' : def.temporary ? 'info' : 'good',
-        title: !company.isPlayer
-            ? `${company.name}: ${def.name}`
-            : def.temporary
-              ? `${def.name} over`
-              : `${label} — done`,
+        kind: !company.isPlayer ? 'rival' : 'good',
+        title: !company.isPlayer ? `${company.name}: ${def.name}` : `${label} — done`,
         text: company.isPlayer ? text : where ? `${company.name} — ${where}.` : text,
         countryId: a.countryId
     });
 }
 
 /** Units of capacity a finished expansion adds: what was paid for at the price when it started. */
-function capacityAdditionFor(cost: number, company: Company): number {
-    return Math.round(cost / (CAPACITY_UNIT_COST * expansionFactor(company)));
+function capacityAdditionFor(cost: number, company: Company, regionId: string): number {
+    const lean = hasCombo(company, 'lean', company.isPlayer ? regionId : undefined) ? 1 - T.leanDiscount : 1;
+    return Math.round(cost / (CAPACITY_UNIT_COST * expansionFactor(company, regionId) * lean));
 }
 
 export function progressInitiatives(state: GameState, events: GameEvent[]): void {
     for (const company of state.companies) {
         if (company.bankrupt) continue;
         const remaining: ActiveInitiative[] = [];
+        // Work out every crew first, so finishing one project does not speed up another this month.
+        const crews = company.active.map((a) => crewOn(company, teamFor(company, a.defId, a.countryId), a.people));
+        company.active.forEach((a, i) => (a.work -= crews[i]));
         for (const a of company.active) {
-            a.monthsLeft -= 1;
-            if (a.monthsLeft <= 0) complete(state, company, a, events);
+            if (a.work <= 1e-6) complete(state, company, a, events);
             else remaining.push(a);
         }
         company.active = remaining;

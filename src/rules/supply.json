@@ -1,0 +1,11 @@
+{
+    "startCapacity": 5000,
+    "productionBuffer": 1.1,
+    "upkeepPerUnitOfCapacity": 15,
+    "expansionCostPerUnit": 220,
+    "expansionShare": 0.5,
+    "minExpansionUnits": 4000,
+    "shippingCostPerUnit": 30,
+    "shipFromHomeByDefault": true,
+    "shortageCostIncrease": 0.16
+}

@@ -1,3 +1,5 @@
+import STAFF from '../rules/staff.json';
+import SUPPLY from '../rules/supply.json';
 /** Tunable rules for the smartphone industry. All money is fictional USD in whole dollars. */
 export const RULES = {
     totalMonths: 120,
@@ -9,17 +11,20 @@ export const RULES = {
     appealRef: 60,
 
     startCash: 4_000_000,
-    startCapacity: 5_000,
+    startCapacity: SUPPLY.startCapacity,
     startUnitCost: 240,
     startCollectionRate: 0.6,
     startAppeal: 58,
     homeAwareness: 0.4,
     homeReach: 0.5,
 
-    hqOverhead: 100_000,
+    /** Fixed head-office cost. Payroll (see staff) now carries most of it. */
+    hqOverhead: 0,
     /** Head-office complexity cost as a share of revenue. */
     hqRevenueRate: 0.05,
-    capacityUpkeep: 15,
+    capacityUpkeep: SUPPLY.upkeepPerUnitOfCapacity,
+    /** Regional factories and shipping: tweak in src/rules/supply.json (explained in src/rules/README.md). */
+    supply: SUPPLY,
     salesCostRate: 0.12,
     countryFixedCost: 25_000,
     countryCostPerUnit: 1.2,
@@ -28,9 +33,11 @@ export const RULES = {
     /** Country types the tracks care about. */
     wealthyFrom: 1,
     largeFrom: 60_000,
-    /** Local projects and market entry cost more in bigger markets: 1 + size / this. */
+    /** Market entry costs more in bigger markets: 1 + size / this. */
     localCostSize: 50_000,
     /** Each extra market adds this share to the price of a track level. */
+    /** A regional level costs its list price x (base + perSize x region size / a large market). */
+    regionCost: { base: 0.3, perSize: 0.5 },
     trackCostPerMarket: 0.3,
     tracks: {
         adStrong: 0.1,
@@ -70,20 +77,6 @@ export const RULES = {
     /** Reach grows on its own after entry: slow start, fast middle, plateau. */
     reachGrowth: 0.11,
     reachPlateau: 0.55,
-    maxLocalProjects: 3,
-    adBlitzAwareness: 0.25,
-    tradePromoReach: 0.15,
-    /** Permanent local effects, one per completed local project. */
-    local: {
-        brandPartnerCeiling: 0.1,
-        serviceAppeal: 4,
-        localizeAppeal: 7,
-        flagshipPlateau: 0.1,
-        warehouseSaving: 0.06,
-        assemblySaving: 0.12,
-        taxDealSaving: 0.3,
-        financeTolerance: 0.06
-    },
     spilloverAwareness: 0.5,
     spilloverDiscount: 0.25,
 
@@ -113,6 +106,11 @@ export const RULES = {
         perGeneration: 6,
         debtWeight: 50,
         /** Monthly chance of a fine per point of scrutiny above 20. */
+        /** Contesting a case: chance of winning, the bill if you lose (times the settlement) and the swing in the meter. */
+        fightWin: 0.4,
+        fightWinPerLevel: 0.15,
+        fightLossMult: 2.2,
+        fightSwing: 10,
         fineChance: 0.004,
         /** Fine as a share of monthly revenue at scrutiny 50. */
         fineRevenue: 0.1,
@@ -123,20 +121,106 @@ export const RULES = {
         creditPenalty: 0.5
     },
 
-    maxActivePerDept: 2,
+    /** Headcount: tweak the numbers in src/rules/staff.json (explained in src/rules/README.md). */
+    staff: {
+        start: STAFF.startingTeam,
+        step: STAFF.hireStep,
+        maxTeam: STAFF.maxTeam,
+        skills: STAFF.skills,
+        hireCost: STAFF.hireCostPerPerson,
+        severanceMonths: STAFF.severanceMonths,
+        layoffBoard: STAFF.layoffBoardPenalty,
+        maxParallel: STAFF.maxParallelProjects,
+        maxSpeed: STAFF.maxSpeed
+    },
+
+    /**
+     * Board sentiment (0-100). It drifts each month toward base plus the factors below, and a board
+     * left furious for fireMonths replaces the CEO.
+     */
+    board: {
+        start: 65,
+        base: 60,
+        speed: 0.1,
+        /** Sentiment at which each mood begins: angry, annoyed, neutral, happy, delighted. Below the first is furious. */
+        bands: [15, 30, 45, 65, 85],
+        profit: 15,
+        loss: -20,
+        longLoss: -10,
+        longLossMonths: 6,
+        /** Share against the pace needed to hit the target by the end: points per 100% ahead or behind, and the caps. */
+        /** Share price against steady compound growth to the target: points per 100% ahead or behind, and the caps. */
+        priceWeight: 35,
+        ahead: 20,
+        behind: 35,
+        /** A falling share price: full penalty once it has lost fallFull over six months. */
+        fall: 15,
+        fallFull: 0.3,
+        /** Idle cash: full penalty once cash is twice the level the board accepts. */
+        hoard: 20,
+        scrutinyPerBand: 10,
+        debt: 15,
+        fireMonths: 6
+    },
+
+    /** Board warnings: how many per game, and how long each problem must be ignored first. */
+    advisor: {
+        maxWarnings: 3,
+        quietMonths: 6,
+        financeMonths: 6,
+        scrutinyMonths: 4,
+        capacityMonths: 6,
+        /** Demand must exceed sales by this factor to count as turning customers away. */
+        shortfall: 1.25,
+        productAge: 30,
+        advertisingMonths: 4
+    },
+
     entryReach: 0.1,
     entryAwareness: 0.05,
 
-    victoryShare: 0.25,
-    victoryMarkets: 4,
-    victoryStreak: 12,
+    /**
+     * The share price: the goal of the game. Value = annual profit x a multiple + part of annual
+     * revenue + net cash. The company starts private and can list (IPO) once it qualifies.
+     */
+    stock: {
+        shares: 15_000_000,
+        startPrice: 1,
+        minPrice: 0.5,
+        /** Win: listed, and the price at or above the target for holdMonths in a row. */
+        target: 100,
+        holdMonths: 3,
+        /** Share of the gap to fair value closed each month, and the monthly wobble of a listed stock. */
+        speed: 0.25,
+        noise: 0.03,
+        baseMultiple: 10,
+        growthWeight: 40,
+        growthMin: -0.2,
+        growthMax: 0.5,
+        scrutinyPerBand: 2,
+        publicPremium: 3,
+        minMultiple: 5,
+        maxMultiple: 30,
+        revenueWeight: 0.5,
+        ipo: { price: 20, streak: 6, markets: 2, auditLevel: 3, float: 0.2, fees: 0.05, boardBonus: 10 },
+        dividend: { idleMonths: 3, minIdle: 5_000_000, boardBonus: 10 }
+    },
 
     eventChance: 0.1
 } as const;
 
-export const HOME_OPTIONS: { id: string; label: string }[] = [
-    { id: 'na', label: 'North America — wealthy, large market (easier)' },
-    { id: 'eu', label: 'Europe — wealthy, large market' }
+/** Regions the player can start in. The headquarters country is picked within one of them. */
+export const HOME_OPTIONS: { id: string; label: string; countries: string[] }[] = [
+    {
+        id: 'na',
+        label: 'North America — wealthy, large market (easier)',
+        countries: ['United States', 'Canada', 'Mexico']
+    },
+    {
+        id: 'eu',
+        label: 'Europe — wealthy, large market',
+        countries: ['United Kingdom', 'Germany', 'France', 'Netherlands', 'Sweden', 'Finland']
+    }
 ];
 
 export const RIVALS: {

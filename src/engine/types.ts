@@ -40,20 +40,7 @@ export type TrackId =
     | 'legal'
     | 'audit';
 
-export type InitiativeEffect =
-    | TrackId
-    | 'capacity'
-    | 'entry'
-    | 'advertising'
-    | 'brand_partner'
-    | 'trade_promo'
-    | 'flagship'
-    | 'localization'
-    | 'service_centre'
-    | 'warehouse'
-    | 'assembly'
-    | 'tax_deal'
-    | 'customer_finance';
+export type InitiativeEffect = TrackId | 'capacity' | 'entry';
 
 export interface TrackLevel {
     name: string;
@@ -61,6 +48,9 @@ export interface TrackLevel {
     desc: string;
     cost: number;
     duration: number;
+    /** The crew this level is planned for, and the skill (index into the skill ladder) it needs. */
+    people: number;
+    skill: number;
 }
 
 export interface InitiativeDef {
@@ -73,13 +63,14 @@ export interface InitiativeDef {
     group?: string;
     levels?: TrackLevel[];
     baseCost: number;
-    /** Months to complete. */
+    /** Months to complete with the planned crew, and that crew. */
     duration: number;
+    people: number;
+    skill: number;
     /** Extra cost per previous completion (fraction of base). */
     repeatScale?: number;
     maxTimes?: number;
     /** Effect lasts only while the project runs. */
-    temporary?: boolean;
     /** Initiatives (same scope key) that must be completed first. */
     requires?: InitiativeEffect[];
 }
@@ -96,6 +87,15 @@ export interface MarketPosition {
     /** Month the company started selling here. */
     enteredMonth: number;
     appealBonus: number;
+    /** The player's factory in this region: monthly capacity, stock on hand and the demand it plans for. */
+    capacity: number;
+    inventory: number;
+    forecast: number;
+    /** Whether unmet demand here may be filled with stock shipped from the home region. */
+    transfer: boolean;
+    /** Last month: units made here, and units shipped in from the home region. */
+    produced: number;
+    shipped: number;
     /** Last month results. */
     demand: number;
     units: number;
@@ -114,8 +114,11 @@ export interface ActiveInitiative {
     uid: number;
     defId: InitiativeEffect;
     countryId?: string;
-    monthsLeft: number;
+    /** Person-months of work left, and in total. */
+    work: number;
     total: number;
+    /** The crew the action is planned for. */
+    people: number;
     cost: number;
 }
 
@@ -129,6 +132,10 @@ export interface MonthFinancials {
     productionCost: number;
     cashOpex: number;
     marketingCost: number;
+    /** Salaries paid this month, included in cashOpex. */
+    payroll: number;
+    /** Freight paid to ship stock from the home region, included in cashOpex. */
+    shipping: number;
     /** Unit-cost savings from local warehouses and assembly, realised when units sell. */
     localSavings: number;
     initiativeSpend: number;
@@ -144,6 +151,8 @@ export interface Company {
     color: number;
     isPlayer: boolean;
     homeId: string;
+    /** Country the headquarters is in (player only). Its region is the home market. */
+    hq?: string;
     cash: number;
     debt: number;
     receivables: number;
@@ -162,6 +171,11 @@ export interface Company {
     lastFunded: DeptBudgets;
     /** Spent by each department since the start of the game. */
     spent: DeptBudgets;
+    /** People in each team, keyed `dept@region` or `dept@hq` for the company-wide teams. */
+    staff: Record<string, number>;
+    /** Skill of each team (index into the skill ladder), and months left on a training in progress. */
+    skill: Record<string, number>;
+    training: Record<string, number>;
     supplyResilience: number;
     /** Outside scrutiny, 0-100 each. Only the player is scrutinised. */
     scrutiny: Record<ScrutinyKind, number>;
@@ -191,12 +205,28 @@ export interface Modifier {
 }
 
 export interface PendingDecision {
-    id: 'recall' | 'retailer' | 'tradeshow';
+    id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny';
+    /** For scrutiny cases: who brought it. */
+    source?: ScrutinyKind;
     title: string;
     text: string;
     countryId?: string;
     amount: number;
     options: { label: string; desc: string }[];
+}
+
+export type WarningKind = 'finance' | 'scrutiny' | 'capacity' | 'maturity' | 'advertising';
+
+/** A pop-up from the board about a problem that has been ignored for a long time. */
+export interface AdvisorWarning {
+    kind: WarningKind;
+    /** 1-based count of warnings given this game. */
+    number: number;
+    title: string;
+    text: string;
+    /** Screen the warning's button opens. */
+    panel: Dept | 'report' | 'budget';
+    action: string;
 }
 
 export interface GameEvent {
@@ -210,12 +240,17 @@ export interface GameEvent {
 export interface HistoryPoint {
     cash: number;
     revenue: number;
+    cogs: number;
     profit: number;
+    /** Units the player sold in the month. */
+    units: number;
+    /** Share price at the month close. */
+    price: number;
     shares: number[];
 }
 
 export interface GameState {
-    version: 7;
+    version: 17;
     seed: number;
     rng: number;
     month: number;
@@ -225,6 +260,20 @@ export interface GameState {
     demand: Record<string, number>;
     modifiers: Modifier[];
     pending: PendingDecision | null;
+    /** Board warning waiting to be acknowledged, and the record of those already given. */
+    warning: AdvisorWarning | null;
+    advisor: { fired: WarningKind[]; streaks: Partial<Record<WarningKind, number>> };
+    /** How happy the board is with the CEO (0-100) and how many months in a row it has been furious. */
+    board: { sentiment: number; furiousMonths: number };
+    /** The player's stock: private until the IPO. `above` counts months in a row at or above the target. */
+    stock: {
+        price: number;
+        shares: number;
+        public: boolean;
+        ipoMonth: number | null;
+        dividends: number;
+        above: number;
+    };
     /** Day one: the player has not set the department budgets yet. */
     budgetDue: boolean;
     log: GameEvent[];
@@ -240,7 +289,14 @@ export type GameCommand =
     | { type: 'setBudgets'; shares: DeptBudgets }
     | { type: 'loan'; amount: number }
     | { type: 'repay'; amount: number }
-    | { type: 'resolveDecision'; option: number };
+    | { type: 'hire'; team: string }
+    | { type: 'layOff'; team: string }
+    | { type: 'train'; team: string }
+    | { type: 'setTransfer'; countryId: string; on: boolean }
+    | { type: 'launchIpo' }
+    | { type: 'payDividend'; amount: number }
+    | { type: 'resolveDecision'; option: number }
+    | { type: 'dismissWarning' };
 
 export interface CommandResult {
     state: GameState;

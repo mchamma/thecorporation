@@ -6,30 +6,50 @@ import DepartmentPanel from './components/DepartmentPanel.vue';
 import EventDialog from './components/EventDialog.vue';
 import FinancePanel from './components/FinancePanel.vue';
 import GameHud from './components/GameHud.vue';
-import LocalActionsPanel from './components/LocalActionsPanel.vue';
+import WarningDialog from './components/WarningDialog.vue';
 import WorldMap from './components/WorldMap.vue';
 import { COUNTRY_BY_ID } from './data/countries';
-import { LOCAL_ACTION_IDS, DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
+import { DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
 import { HOME_OPTIONS, RULES } from './industries/consumer-electronics';
+import { timesCompleted } from './engine/initiatives';
+import { projectEta } from './engine/staff';
 import { useGameStore } from './stores/game';
-import { dateLabel, pct } from './utils/format';
+import { dateLabel } from './utils/format';
 
 const game = useGameStore();
 const name = ref('');
-const home = ref(HOME_OPTIONS[0].id);
+const hq = ref(HOME_OPTIONS[0].countries[0]);
+const homeRegion = computed(() => HOME_OPTIONS.find((h) => h.countries.includes(hq.value)) ?? HOME_OPTIONS[0]);
 
 onMounted(() => game.checkSave());
 
 const allNews = computed(() => (game.state ? [...game.state.log].reverse() : []));
 const active = computed(() => game.player?.active ?? []);
-// Local boosts are tracked by the slots counter, so the department badges only count global projects.
-const deptCount = (id: string) =>
-    active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id && !LOCAL_ACTION_IDS.includes(a.defId)).length;
-/** Name of a running project; tracks show the level being built. */
-function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID }): string {
-    const def = INITIATIVE_BY_ID[a.defId];
-    return def.levels ? `${def.name} ${(game.player?.completed[a.defId] ?? 0) + 1}` : def.name;
+/** Months left on a project at its team's current size and workload. */
+function eta(a: (typeof active.value)[number]): string {
+    const months = game.player ? projectEta(game.player, a) : 0;
+    return Number.isFinite(months) ? `${months} mo` : 'no team';
 }
+const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
+/** Name of a running project; tracks show the level being built. */
+function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: string }): string {
+    const def = INITIATIVE_BY_ID[a.defId];
+    const held = game.player ? timesCompleted(game.player, a.defId, a.countryId) : 0;
+    return def.levels ? `${def.name} ${held + 1}` : def.name;
+}
+/**
+ * The region the department menus act on: the one selected on the map if you sell there, else home.
+ * Product is company-wide and run from headquarters, so its menu is hidden while another region is selected.
+ */
+const menuRegion = computed(() => {
+    const p = game.player;
+    const id = game.selectedCountryId;
+    return p && id && p.markets[id]?.present ? id : (p?.homeId ?? '');
+});
+const menuDepts = computed(() => {
+    const away = !!game.selectedCountryId && game.selectedCountryId !== game.player?.homeId;
+    return DEPTS.filter((d) => d.id !== 'product' || !away);
+});
 const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
 </script>
 
@@ -37,20 +57,17 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
     <main v-if="!game.state" class="title">
         <div class="title-card">
             <p class="eyebrow">Browser prototype</p>
-            <h1>Corporate Inc.</h1>
+            <h1>The Corporation</h1>
             <p class="lead">
                 You are the CEO of a young smartphone company. Build phones, win customers and expand across the world
                 before the board runs out of patience.
             </p>
             <ul class="goals">
+                <li>Grow the company and keep the board happy, or it will fire you</li>
+                <li>Take it public on the stock exchange once it qualifies</li>
                 <li>
-                    Reach <b>{{ pct(RULES.victoryShare) }}</b> global market share
-                </li>
-                <li>
-                    Sell in <b>{{ RULES.victoryMarkets }}</b> markets
-                </li>
-                <li>
-                    Stay profitable and cash-positive for <b>{{ RULES.victoryStreak }}</b> months in a row
+                    Hold the share price at <b>${{ RULES.stock.target }}</b> or more for
+                    <b>{{ RULES.stock.holdMonths }}</b> months
                 </li>
                 <li>
                     All within <b>{{ RULES.totalMonths / 12 }}</b> years — and never run out of cash
@@ -61,13 +78,16 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                 <input v-model="name" maxlength="24" placeholder="Your Corporation" />
             </label>
             <label>
-                Home market
-                <select v-model="home">
-                    <option v-for="h in HOME_OPTIONS" :key="h.id" :value="h.id">{{ h.label }}</option>
+                Headquarters
+                <select v-model="hq">
+                    <optgroup v-for="h in HOME_OPTIONS" :key="h.id" :label="COUNTRY_BY_ID[h.id].name">
+                        <option v-for="c in h.countries" :key="c" :value="c">{{ c }}</option>
+                    </optgroup>
                 </select>
             </label>
+            <p class="muted small">Your home market is the whole region: {{ homeRegion.label }}.</p>
             <div class="row">
-                <button class="btn primary big" @click="game.newGame(home, name)">Start new game</button>
+                <button class="btn primary big" @click="game.newGame(homeRegion.id, name, hq)">Start new game</button>
                 <button v-if="game.hasSave" class="btn big" @click="game.continueGame()">Continue</button>
             </div>
             <p class="muted small">
@@ -81,7 +101,12 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
         <GameHud />
 
         <nav class="depts" aria-label="Departments">
-            <button v-for="d in DEPTS" :key="d.id" :class="{ on: game.panel === d.id }" @click="game.panel = d.id">
+            <button
+                v-for="d in menuDepts"
+                :key="d.id"
+                :class="{ on: game.panel === d.id }"
+                @click="game.openDept(d.id, menuRegion)"
+            >
                 <span class="ico">{{ d.icon }}</span>
                 <span class="lbl">{{ d.name }}</span>
                 <span v-if="deptCount(d.id)" class="badge">{{ deptCount(d.id) }}</span>
@@ -95,17 +120,17 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                         {{ projectName(a) }}
                         <template v-if="a.countryId"> · {{ COUNTRY_BY_ID[a.countryId].code }}</template>
                     </span>
-                    <span class="muted">{{ a.monthsLeft }} mo</span>
-                    <span class="progress"><i :style="{ width: (1 - a.monthsLeft / a.total) * 100 + '%' }"></i></span>
+                    <span class="muted">{{ eta(a) }}</span>
+                    <span class="progress"><i :style="{ width: (1 - a.work / a.total) * 100 + '%' }"></i></span>
                 </div>
             </div>
         </section>
 
         <CountryPanel />
         <DepartmentPanel v-if="dept" :dept="dept" />
-        <LocalActionsPanel v-if="game.panel === 'local'" />
         <BudgetDialog v-if="game.state.status === 'playing' && (game.state.budgetDue || game.panel === 'budget')" />
         <EventDialog />
+        <WarningDialog />
         <FinancePanel v-if="game.panel === 'report'" />
 
         <div v-if="game.panel === 'news'" class="modal-back" @click.self="game.panel = null">

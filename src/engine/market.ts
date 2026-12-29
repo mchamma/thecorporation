@@ -5,8 +5,9 @@ import {
     adCeilingBonus,
     adUpkeepPerUnit,
     awarenessSpeedMult,
-    emergingCostFactor,
     hasCombo,
+    lvlIn,
+    regionCostFactor,
     scrutinyBand,
     isWealthy,
     loyaltyMult,
@@ -60,34 +61,25 @@ export function marketDemand(state: GameState, country: CountryDef): number {
     return Math.round(country.marketSize * growth * modifierProduct(state, 'demand', country.id));
 }
 
-export function hasAdBlitz(company: Company, countryId: string): boolean {
-    return company.active.some((a) => a.defId === 'advertising' && a.countryId === countryId);
-}
-
-/** Awareness buyers actually experience: the slow-moving base plus any ad blitz running here. */
+/** Awareness buyers actually experience. */
 export function effectiveAwareness(company: Company, countryId: string): number {
-    const base = company.markets[countryId].awareness;
-    return Math.min(0.97, base + (hasAdBlitz(company, countryId) ? RULES.adBlitzAwareness : 0));
+    return Math.min(0.97, company.markets[countryId].awareness);
 }
 
-export function hasTradePromo(company: Company, countryId: string): boolean {
-    return company.active.some((a) => a.defId === 'trade_promo' && a.countryId === countryId);
-}
-
-/** Reach including any trade promotion running here. */
 export function effectiveReach(company: Company, countryId: string): number {
-    const base = company.markets[countryId].reach;
-    return Math.min(0.95, base + (hasTradePromo(company, countryId) ? RULES.tradePromoReach : 0));
+    return Math.min(0.95, company.markets[countryId].reach);
 }
 
-/** Customer financing lets buyers stretch to a higher price. */
+/** How far above the reference price buyers here will go. */
 export function priceTolerance(company: Company, countryId: string): number {
     const premium =
-        hasCombo(company, 'premium') && isWealthy(COUNTRY_BY_ID[countryId]) ? RULES.tracks.premiumTolerance : 0;
-    return 1 + RULES.local.financeTolerance * localDone(company, 'customer_finance', countryId) + premium;
+        hasCombo(company, 'premium', countryId) && isWealthy(COUNTRY_BY_ID[countryId])
+            ? RULES.tracks.premiumTolerance
+            : 0;
+    return 1 + premium;
 }
 
-/** Product appeal as buyers in one market see it: lifecycle, local projects and the Product tracks. */
+/** Product appeal as buyers in one market see it: lifecycle and the Product tracks. */
 export function localAppeal(company: Company, country: CountryDef): number {
     // A court injunction (law-firm scrutiny in crisis) strips features from the product.
     const injunction = scrutinyBand(company, 'lawsuits') >= 3 ? RULES.scrutiny.appealPenalty : 0;
@@ -146,6 +138,12 @@ export function emptyPosition(): MarketPosition {
         priceOffset: 0,
         enteredMonth: 0,
         appealBonus: 0,
+        capacity: 0,
+        inventory: 0,
+        forecast: 0,
+        transfer: RULES.supply.shipFromHomeByDefault,
+        produced: 0,
+        shipped: 0,
         demand: 0,
         units: 0,
         revenue: 0,
@@ -154,26 +152,16 @@ export function emptyPosition(): MarketPosition {
     };
 }
 
-/** How many times a local project has been completed in one market. */
-export function localDone(company: Company, defId: string, countryId: string): number {
-    return company.completed[`${defId}@${countryId}`] ?? 0;
-}
-
-/** Monthly cost of running a sales office here; pass the company to include its local tax deal. */
+/** Monthly cost of running a sales office here; pass the company to include its Regional hubs saving. */
 export function countryRunningCost(countryId: string, company?: Company): number {
     const c = COUNTRY_BY_ID[countryId];
     const base = RULES.countryFixedCost + c.marketSize * RULES.countryCostPerUnit;
-    const saving = company ? RULES.local.taxDealSaving * localDone(company, 'tax_deal', countryId) : 0;
-    return Math.round(base * (1 - saving) * (company ? runningCostFactor(company) : 1));
+    return Math.round(base * (company ? runningCostFactor(company, countryId) : 1));
 }
 
 /** Share of the global unit cost paid for units sold here, after local warehouse and assembly savings. */
 export function localCostFactor(company: Company, countryId: string): number {
-    return (
-        (1 - RULES.local.warehouseSaving * localDone(company, 'warehouse', countryId)) *
-        (1 - RULES.local.assemblySaving * localDone(company, 'assembly', countryId)) *
-        emergingCostFactor(company, countryId)
-    );
+    return regionCostFactor(company, countryId);
 }
 
 export function presentMarkets(company: Company): string[] {
@@ -182,31 +170,29 @@ export function presentMarkets(company: Company): string[] {
 
 // --- Global tier: the engine that grows every market over time ---
 
-export function awarenessCeiling(company: Company, countryId?: string): number {
-    const local = countryId ? RULES.local.brandPartnerCeiling * localDone(company, 'brand_partner', countryId) : 0;
-    return Math.min(0.95, RULES.baseAwareness + adCeilingBonus(company, countryId) + local);
+export function awarenessCeiling(company: Company, countryId: string): number {
+    return Math.min(0.95, RULES.baseAwareness + adCeilingBonus(company, countryId));
 }
 
-export function awarenessRate(company: Company): number {
-    return RULES.awarenessGrowth * awarenessSpeedMult(company);
+export function awarenessRate(company: Company, countryId: string): number {
+    return RULES.awarenessGrowth * awarenessSpeedMult(company, countryId);
 }
 
-export function reachPlateau(company: Company, countryId?: string): number {
-    const local = countryId ? RULES.local.flagshipPlateau * localDone(company, 'flagship', countryId) : 0;
+export function reachPlateau(company: Company, countryId: string): number {
     // Regulators in crisis restrict how widely the product may be sold.
     const restricted = scrutinyBand(company, 'regulators') >= 3 ? RULES.scrutiny.reachPenalty : 0;
-    return Math.max(0.1, Math.min(0.95, RULES.reachPlateau + reachBonus(company, countryId) + local) - restricted);
+    return Math.max(0.1, Math.min(0.95, RULES.reachPlateau + reachBonus(company, countryId)) - restricted);
 }
 
-export function reachSpeed(company: Company): number {
-    return RULES.reachGrowth * reachSpeedMult(company);
+export function reachSpeed(company: Company, countryId: string): number {
+    return RULES.reachGrowth * reachSpeedMult(company, countryId);
 }
 
 /** Monthly upkeep of the advertising levels held: scales with the size of the markets you sell in. */
 export function marketingCost(company: Company): number {
-    let size = 0;
-    for (const c of COUNTRIES) if (company.markets[c.id].present) size += c.marketSize;
-    return Math.round(size * adUpkeepPerUnit(company));
+    let cost = 0;
+    for (const c of COUNTRIES) if (company.markets[c.id].present) cost += c.marketSize * adUpkeepPerUnit(company, c.id);
+    return Math.round(cost);
 }
 
 /** Total size of the markets a company sells in, the base for advertising upkeep. */
@@ -218,14 +204,14 @@ export function presentMarketSize(company: Company): number {
 
 /** One month of organic growth: awareness drifts to its ceiling, reach follows an S-curve. */
 export function growMarkets(company: Company, blocker?: Company): void {
-    const rate = awarenessRate(company);
-    const baseSpeed = reachSpeed(company);
     for (const id of presentMarkets(company)) {
         const pos = company.markets[id];
         const ceiling = awarenessCeiling(company, id);
         const plateau = reachPlateau(company, id);
-        // A rival's exclusive deals slow reach in the markets that rival sells in.
-        const speed = blocker?.markets[id].present ? baseSpeed * RULES.tracks.legalRivalReach : baseSpeed;
+        const rate = awarenessRate(company, id);
+        // Exclusive deals (the blocker's Legal level 3 in this region) slow everyone else's reach here.
+        const blocked = !!blocker && blocker.markets[id].present && lvlIn(blocker, 'legal', id) >= 3;
+        const speed = reachSpeed(company, id) * (blocked ? RULES.tracks.legalRivalReach : 1);
         if (pos.awareness < ceiling) pos.awareness += (ceiling - pos.awareness) * rate;
         else pos.awareness -= (pos.awareness - ceiling) * RULES.awarenessDecay;
         if (pos.reach < plateau) {
@@ -260,10 +246,4 @@ export function regionalAwareness(company: Company, countryId: string): number {
 
 export function isPrimed(company: Company, countryId: string): boolean {
     return !company.markets[countryId].present && regionalAwareness(company, countryId) > 0;
-}
-
-// --- Local tier: department actions in one country, run by a few shared project teams ---
-
-export function localProjectsRunning(company: Company): number {
-    return company.active.filter((a) => a.countryId && a.defId !== 'entry').length;
 }

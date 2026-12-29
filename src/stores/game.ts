@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { startMusic, stopMusic } from '../services/music';
 import { computed, ref, shallowRef } from 'vue';
 import { objectives as computeObjectives, getPlayer, globalShare } from '../engine/scoring';
 import { applyCommand, createGame, tick } from '../engine/simulation';
@@ -6,7 +7,7 @@ import type { Dept, GameCommand, GameState } from '../engine/types';
 import { clearSave, loadGame, saveGame } from '../services/saveGame';
 
 export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'phase';
-export type Panel = Dept | 'report' | 'news' | 'local' | 'budget' | null;
+export type Panel = Dept | 'report' | 'news' | 'budget' | null;
 
 /** Real milliseconds per simulated month at 1x speed. */
 const MONTH_MS = 10_000;
@@ -19,8 +20,8 @@ export const useGameStore = defineStore('game', () => {
     const selectedCountryId = ref<string | null>(null);
     const mapMode = ref<MapMode>('share');
     const panel = ref<Panel>(null);
-    /** Which local department menu is open for the selected country. */
-    const localDept = ref<Dept>('growth');
+    /** Region tab shown in the department menus: a region id, or 'hq' for the company-wide teams. */
+    const deptRegion = ref('');
     const toast = ref('');
     const hasSave = ref(false);
 
@@ -32,7 +33,12 @@ export const useGameStore = defineStore('game', () => {
     const objectives = computed(() => (state.value ? computeObjectives(state.value) : null));
     const share = computed(() => (state.value && player.value ? globalShare(state.value, player.value) : 0));
     const blocked = computed(
-        () => !state.value || state.value.status !== 'playing' || !!state.value.pending || state.value.budgetDue
+        () =>
+            !state.value ||
+            state.value.status !== 'playing' ||
+            !!state.value.pending ||
+            !!state.value.warning ||
+            state.value.budgetDue
     );
 
     function notify(message: string) {
@@ -91,16 +97,22 @@ export const useGameStore = defineStore('game', () => {
         startLoop();
     }
 
-    function newGame(homeId: string, name: string) {
+    function newGame(homeId: string, name: string, hq?: string) {
+        startMusic();
         const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0;
-        begin(createGame({ seed, homeId, name }));
+        begin(createGame({ seed, homeId, name, hq }));
         persist();
     }
 
     async function continueGame() {
+        // Sound has to start inside the click, before the save is read.
+        startMusic();
         const saved = await loadGame();
         if (saved) begin(saved);
-        else notify('No compatible save found');
+        else {
+            stopMusic();
+            notify('No compatible save found');
+        }
     }
 
     async function checkSave() {
@@ -110,6 +122,7 @@ export const useGameStore = defineStore('game', () => {
     function quit() {
         persist();
         stopLoop();
+        stopMusic();
         state.value = null;
         speed.value = 0;
     }
@@ -118,6 +131,7 @@ export const useGameStore = defineStore('game', () => {
         await clearSave();
         hasSave.value = false;
         stopLoop();
+        stopMusic();
         state.value = null;
     }
 
@@ -129,9 +143,10 @@ export const useGameStore = defineStore('game', () => {
         return result.ok;
     }
 
-    function openLocal(dept: Dept) {
-        localDept.value = dept;
-        panel.value = 'local';
+    /** Open a department menu on one region's tab. */
+    function openDept(dept: Dept, regionId: string) {
+        deptRegion.value = regionId;
+        panel.value = dept;
     }
 
     function setSpeed(value: number) {
@@ -150,7 +165,8 @@ export const useGameStore = defineStore('game', () => {
         selectedCountryId,
         mapMode,
         panel,
-        localDept,
+        deptRegion,
+        openDept,
         toast,
         hasSave,
         player,
@@ -165,7 +181,6 @@ export const useGameStore = defineStore('game', () => {
         command,
         step,
         setSpeed,
-        openLocal,
         save,
         notify
     };
