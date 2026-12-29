@@ -1,0 +1,172 @@
+import { defineStore } from 'pinia';
+import { computed, ref, shallowRef } from 'vue';
+import { objectives as computeObjectives, getPlayer, globalShare } from '../engine/scoring';
+import { applyCommand, createGame, tick } from '../engine/simulation';
+import type { Dept, GameCommand, GameState } from '../engine/types';
+import { clearSave, loadGame, saveGame } from '../services/saveGame';
+
+export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'phase';
+export type Panel = Dept | 'report' | 'news' | 'local' | 'budget' | null;
+
+/** Real milliseconds per simulated month at 1x speed. */
+const MONTH_MS = 10_000;
+const FRAME_MS = 100;
+
+export const useGameStore = defineStore('game', () => {
+    const state = shallowRef<GameState | null>(null);
+    const speed = ref(0);
+    const monthProgress = ref(0);
+    const selectedCountryId = ref<string | null>(null);
+    const mapMode = ref<MapMode>('share');
+    const panel = ref<Panel>(null);
+    /** Which local department menu is open for the selected country. */
+    const localDept = ref<Dept>('growth');
+    const toast = ref('');
+    const hasSave = ref(false);
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let last = 0;
+    let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const player = computed(() => (state.value ? getPlayer(state.value) : null));
+    const objectives = computed(() => (state.value ? computeObjectives(state.value) : null));
+    const share = computed(() => (state.value && player.value ? globalShare(state.value, player.value) : 0));
+    const blocked = computed(
+        () => !state.value || state.value.status !== 'playing' || !!state.value.pending || state.value.budgetDue
+    );
+
+    function notify(message: string) {
+        toast.value = message;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => (toast.value = ''), 2600);
+    }
+
+    function persist() {
+        if (state.value) void saveGame(state.value).then(() => (hasSave.value = true));
+    }
+
+    function step() {
+        if (!state.value || blocked.value) return;
+        const result = tick(state.value);
+        state.value = result.state;
+        monthProgress.value = 0;
+        if (result.state.month % 3 === 0 || result.state.status !== 'playing') persist();
+        if (result.state.status !== 'playing') speed.value = 0;
+    }
+
+    function frame() {
+        const now = performance.now();
+        // Cap the delta so a stalled or backgrounded tab never produces catch-up ticks.
+        const dt = Math.min(now - last, FRAME_MS * 3);
+        last = now;
+        if (speed.value === 0 || blocked.value || document.hidden) return;
+        monthProgress.value += (dt * speed.value) / MONTH_MS;
+        if (monthProgress.value >= 1) step();
+    }
+
+    function onVisibility() {
+        if (document.hidden) speed.value = 0;
+    }
+
+    function startLoop() {
+        if (timer) return;
+        last = performance.now();
+        timer = setInterval(frame, FRAME_MS);
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    function stopLoop() {
+        if (timer) clearInterval(timer);
+        timer = null;
+        document.removeEventListener('visibilitychange', onVisibility);
+    }
+
+    function begin(next: GameState) {
+        state.value = next;
+        speed.value = 0;
+        monthProgress.value = 0;
+        panel.value = null;
+        // On phones the country panel covers half the map, so start with it closed.
+        selectedCountryId.value = window.innerWidth > 900 ? getPlayer(next).homeId : null;
+        startLoop();
+    }
+
+    function newGame(homeId: string, name: string) {
+        const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0;
+        begin(createGame({ seed, homeId, name }));
+        persist();
+    }
+
+    async function continueGame() {
+        const saved = await loadGame();
+        if (saved) begin(saved);
+        else notify('No compatible save found');
+    }
+
+    async function checkSave() {
+        hasSave.value = !!(await loadGame());
+    }
+
+    function quit() {
+        persist();
+        stopLoop();
+        state.value = null;
+        speed.value = 0;
+    }
+
+    async function abandon() {
+        await clearSave();
+        hasSave.value = false;
+        stopLoop();
+        state.value = null;
+    }
+
+    function command(cmd: GameCommand): boolean {
+        if (!state.value) return false;
+        const result = applyCommand(state.value, cmd);
+        if (result.ok) state.value = result.state;
+        else notify(result.error ?? 'Not possible');
+        return result.ok;
+    }
+
+    function openLocal(dept: Dept) {
+        localDept.value = dept;
+        panel.value = 'local';
+    }
+
+    function setSpeed(value: number) {
+        speed.value = value;
+    }
+
+    function save() {
+        persist();
+        notify('Game saved');
+    }
+
+    return {
+        state,
+        speed,
+        monthProgress,
+        selectedCountryId,
+        mapMode,
+        panel,
+        localDept,
+        toast,
+        hasSave,
+        player,
+        objectives,
+        share,
+        blocked,
+        newGame,
+        continueGame,
+        checkSave,
+        quit,
+        abandon,
+        command,
+        step,
+        setSpeed,
+        openLocal,
+        save,
+        notify
+    };
+});
