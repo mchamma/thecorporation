@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { startMusic, stopMusic } from '../services/music';
 import { computed, ref, shallowRef } from 'vue';
+import { alerts } from '../engine/alerts';
 import { objectives as computeObjectives, getPlayer, globalShare } from '../engine/scoring';
 import { applyCommand, createGame, tick } from '../engine/simulation';
 import type { Dept, GameCommand, GameState } from '../engine/types';
@@ -54,10 +55,15 @@ export const useGameStore = defineStore('game', () => {
     const DEPT_PANELS: Panel[] = ['growth', 'product', 'operations', 'governance'];
     const held = computed(() => DEPT_PANELS.includes(panel.value));
 
-    function notify(message: string) {
+    function notify(message: string, ms = 2600) {
         toast.value = message;
         if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => (toast.value = ''), 2600);
+        toastTimer = setTimeout(() => (toast.value = ''), ms);
+    }
+
+    /** Warnings worth stopping the clock for when they first appear: the ones that take something away. */
+    function urgent(s: GameState) {
+        return alerts(s, getPlayer(s)).filter((a) => /^(short|officer|board|scrutiny)-?/.test(a.key));
     }
 
     function persist() {
@@ -66,8 +72,18 @@ export const useGameStore = defineStore('game', () => {
 
     function step() {
         if (!state.value || blocked.value) return;
+        const before = urgent(state.value);
         const result = tick(state.value);
         state.value = result.state;
+        // Something new has gone wrong: stop, so it is not missed at speed. The player restarts the clock.
+        const fresh =
+            result.state.status === 'playing'
+                ? urgent(result.state).find((a) => !before.some((b) => b.key === a.key))
+                : undefined;
+        if (fresh) {
+            speed.value = 0;
+            notify(`Paused: ${fresh.title}, ${fresh.note}`, 8000);
+        }
         monthProgress.value = 0;
         if (result.state.month % 3 === 0 || result.state.status !== 'playing') persist();
         // A board warning stops the clock for good: the player restarts it once they have dealt with it.

@@ -12,6 +12,7 @@ import WorldMap from './components/WorldMap.vue';
 import { COUNTRY_BY_ID } from './data/countries';
 import { DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
 import { HOME_OPTIONS, RULES } from './industries/consumer-electronics';
+import { alerts as alertsOf, type Alert } from './engine/alerts';
 import { timesCompleted } from './engine/initiatives';
 import { projectEta, skillOf, SKILLS, teamDept, teamRegion, TOP_SKILL } from './engine/staff';
 import { useGameStore } from './stores/game';
@@ -48,11 +49,19 @@ const trainings = computed(() => {
         };
     });
 });
+/** Things going wrong that can still be acted on: orange while building up, red when about to bite. */
+const alerts = computed(() => (game.state && game.player ? alertsOf(game.state, game.player) : []));
+function openAlert(a: Alert) {
+    const d = DEPTS.find((x) => x.id === a.panel);
+    if (d) game.openDept(d.id, a.region ?? game.player!.homeId);
+    else game.panel = a.panel;
+}
 const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
 /** Name of a running project; tracks show the level being built. */
 function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: string }): string {
     const def = INITIATIVE_BY_ID[a.defId];
     const held = game.player ? timesCompleted(game.player, a.defId, a.countryId) : 0;
+    if (a.defId === 'nextgen') return `Generation ${held + 2}`;
     return def.levels ? `${def.name} ${held + 1}` : def.name;
 }
 /**
@@ -136,8 +145,18 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
             </button>
         </nav>
 
-        <section v-if="active.length || trainings.length" class="feed" aria-label="Projects in progress">
+        <section
+            v-if="active.length || trainings.length || alerts.length"
+            class="feed"
+            :class="{ 'has-alerts': alerts.length }"
+            aria-label="Warnings and projects in progress"
+        >
             <div class="projects">
+                <button v-for="w in alerts" :key="w.key" class="proj alert" :class="w.tone" @click="openAlert(w)">
+                    <span class="grow">{{ w.icon }} {{ w.title }}</span>
+                    <span class="when">{{ w.note }}</span>
+                    <span class="progress"><i :style="{ width: w.progress * 100 + '%' }"></i></span>
+                </button>
                 <div v-for="a in active" :key="a.uid" class="proj">
                     <span class="grow">
                         {{ projectName(a) }}

@@ -72,7 +72,7 @@ function borrowAndStart() {
         </div>
         <button
             v-if="!active && loan"
-            class="btn primary"
+            class="btn primary two-line"
             :disabled="game.state?.status !== 'playing'"
             @click="borrowAndStart"
         >

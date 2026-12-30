@@ -1,5 +1,6 @@
 import { COUNTRY_BY_ID } from '../data/countries';
 import { factoryCost, lineCost, lineSlots, syncCapacity } from './factory';
+import { boost, vacancyBlocker } from './officers';
 import {
     crewFor,
     crewOn,
@@ -40,6 +41,22 @@ function key(def: InitiativeDef, company: Company, countryId?: string): string {
     return def.scope === 'country' || (company.isPlayer && isRegionalTrack(def)) ? `${def.id}@${countryId}` : def.id;
 }
 
+/** True when the next level of a track is one a new phone generation set back: cheaper and quicker to redo. */
+export function isRefit(company: Company, defId: InitiativeEffect): boolean {
+    return (company.refit[defId] ?? 0) > 0;
+}
+
+/** The tracks a new generation would set back right now, with the level each would fall to. */
+export function modelSetbacks(company: Company): { def: InitiativeDef; from: number; to: number }[] {
+    const N = RULES.newModel;
+    return N.tracks
+        .map((id) => {
+            const from = company.completed[id] ?? 0;
+            return { def: INITIATIVE_BY_ID[id], from, to: Math.max(0, from - N.levelsLost) };
+        })
+        .filter((x) => x.from > x.to);
+}
+
 export function timesCompleted(company: Company, defId: InitiativeEffect, countryId?: string): number {
     return company.completed[key(INITIATIVE_BY_ID[defId], company, countryId)] ?? 0;
 }
@@ -68,6 +85,7 @@ export function initiativeCost(company: Company, defId: InitiativeEffect, countr
         cost =
             next.cost *
             (company.isPlayer && isRegionalTrack(def) && countryId ? regionScale(countryId) : sizeFactor(company));
+        if (isRefit(company, defId)) cost *= RULES.newModel.refitCost;
     } else {
         cost = def.baseCost * (1 + (def.repeatScale ?? 0) * timesCompleted(company, defId, countryId));
         if (def.scope === 'country' && countryId) cost *= 1 + COUNTRY_BY_ID[countryId].marketSize / RULES.localCostSize;
@@ -77,6 +95,7 @@ export function initiativeCost(company: Company, defId: InitiativeEffect, countr
         if (countryId && isPrimed(company, countryId)) cost *= 1 - RULES.spilloverDiscount;
         if (entryCompliance(company) >= 1) cost *= 1 - T.complianceEntryDiscount;
     }
+    if (isCapex(defId)) cost *= 1 - boost(company, 'scaler');
     if (def.id === 'capacity' && hasCombo(company, 'lean', company.isPlayer ? countryId : undefined))
         cost *= 1 - T.leanDiscount;
     return Math.round(cost / 1000) * 1000;
@@ -91,7 +110,11 @@ export function actionPlan(
     const def = INITIATIVE_BY_ID[defId];
     if (def.levels) {
         const next = def.levels[Math.min(timesCompleted(company, defId, countryId), def.levels.length - 1)];
-        return { skill: next.skill, people: next.people, months: next.duration };
+        // Re-fitting a level to a new phone is a smaller job than building it the first time.
+        const months = isRefit(company, defId)
+            ? Math.max(1, Math.ceil(next.duration * RULES.newModel.refitTime))
+            : next.duration;
+        return { skill: next.skill, people: next.people, months };
     }
     const faster = def.id === 'entry' && entryCompliance(company) >= 3;
     return { skill: def.skill, people: def.people, months: faster ? Math.max(1, def.duration - 1) : def.duration };
@@ -168,6 +191,9 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         const { skill } = actionPlan(company, defId, countryId);
         if (skillOf(company, team) < skill)
             return `Needs a ${skillName(skill)} team (this one is ${skillName(skillOf(company, team))})`;
+        // Nothing new starts in a department without its chief.
+        const vacant = vacancyBlocker(company, def.dept);
+        if (vacant) return vacant;
         // A project needs somebody to do it. Construction is contracted out, so it does not.
         if (!isCapex(defId) && teamSize(company, team) <= 0) {
             const region = COUNTRY_BY_ID[teamRegion(team)]?.name;
@@ -209,6 +235,8 @@ export function startInitiative(
     const cost = initiativeCost(company, defId, countryId);
     const plan = actionPlan(company, defId, countryId);
     let months = plan.months;
+    // A fast-shipping CTO turns every Product project into a smaller job.
+    if (def.dept === 'product') months *= 1 - boost(company, 'shipper');
     // The player's patents slow down rival product work.
     if (!company.isPlayer && def.dept === 'product' && def.levels && lvl(getPlayer(state), 'legal') >= 1) {
         months *= 1 + T.legalPatentDelay;
@@ -238,16 +266,20 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
     const def = INITIATIVE_BY_ID[a.defId];
     const k = key(def, company, a.countryId);
     company.completed[k] = (company.completed[k] ?? 0) + 1;
+    if (isRefit(company, a.defId)) company.refit[a.defId] = company.refit[a.defId]! - 1;
     const level = company.completed[k];
     const pos = a.countryId ? company.markets[a.countryId] : undefined;
     const where = a.countryId ? COUNTRY_BY_ID[a.countryId].name : '';
-    let text = def.levels ? def.levels[level - 1].desc || def.desc : '';
+    let text = def.levels ? def.levels[Math.min(level, def.levels.length) - 1].desc || def.desc : '';
 
     switch (a.defId) {
         case 'nextgen': {
             company.product = {
                 generation: company.product.generation + 1,
-                baseAppeal: Math.min(97, company.product.baseAppeal + 8 + 5 * nextRandom(state)),
+                baseAppeal: Math.min(
+                    97,
+                    company.product.baseAppeal + 8 + 5 * nextRandom(state) + Math.round(boost(company, 'design') * 30)
+                ),
                 ageMonths: 0
             };
             let writeOff = Math.floor(company.inventory / 2);
@@ -262,7 +294,15 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
             }
             company.inventory -= writeOff;
             company.pendingWriteOff += writeOff * company.unitCost;
+            // Hardware work was done for the old model: those tracks step back and can be re-fitted.
+            const back = modelSetbacks(company);
+            for (const b of back) {
+                company.completed[b.def.id] = b.to;
+                company.refit[b.def.id] = (company.refit[b.def.id] ?? 0) + (b.from - b.to);
+            }
             text = `Generation ${company.product.generation} launched.`;
+            if (back.length)
+                text += ` ${back.map((b) => `${b.def.name} is back to level ${b.to}`).join(' and ')} until it is re-fitted to the new phone, at ${Math.round(RULES.newModel.refitCost * 100)}% of the usual cost.`;
             break;
         }
         case 'entry':

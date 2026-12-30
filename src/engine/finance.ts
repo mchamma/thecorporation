@@ -1,5 +1,6 @@
 import { COUNTRIES } from '../data/countries';
 import { DEPTS } from '../data/initiatives';
+import { boost } from './officers';
 import { payroll, syncRivalStaff, totalPayroll } from './staff';
 import { DEPT_IDS } from './budget';
 import { RULES } from '../industries/consumer-electronics';
@@ -34,7 +35,7 @@ export function emptyFinancials(): MonthFinancials {
 
 export function creditLimit(company: Company): number {
     const base = Math.max(RULES.baseCreditLimit, Math.round(company.last.revenue * RULES.creditRevenueMultiple));
-    return Math.round(base * creditMult(company));
+    return Math.round(base * creditMult(company) * (1 + boost(company, 'banker')));
 }
 
 export function takeLoan(company: Company, amount: number): string | null {
@@ -108,7 +109,8 @@ export function regionUnitCost(state: GameState, company: Company, regionId: str
         company.unitCost *
             costIndex(regionId) *
             localCostFactor(company, regionId) *
-            shortageFactor(state, company, regionId)
+            shortageFactor(state, company, regionId) *
+            (1 - boost(company, 'cost') / 2)
     );
 }
 
@@ -206,7 +208,7 @@ function regionalSupply(state: GameState, company: Company): Supply {
         const pos = company.markets[r];
         pos.shipped = Math.floor(short[r] * share);
         shippedOut += pos.shipped;
-        const freight = pos.shipped * K.shippingCostPerUnit;
+        const freight = Math.round(pos.shipped * K.shippingCostPerUnit * (1 - 2 * boost(company, 'logistics')));
         out.units[r] += pos.shipped;
         out.cost[r] += pos.shipped * unitCost[home] + freight;
         out.shipping += freight;

@@ -157,7 +157,31 @@ People work in **teams**, and a team belongs to one department in one place.
 - **One company-wide team**: Product.
 - **Three teams in every region you sell in**: Marketing, Operations and Governance. Entering a region opens all three empty: you hire them. The Operations team runs that region's factory projects too.
 
-You start with **nobody on the payroll** except the 10 workers on the factory's one shift. Hire each team from its department's screen (Headcount). New teams are Entry Level. Hire or lay off in steps of 5 (a step of 25 appears as the team grows), or by the exact number a project or the team's upkeep is short, up to 5,000 per team.
+You start with **nobody on the payroll** except the 10 workers on the factory's one shift. Hire each team from its department's screen (Headcount). New teams are Entry Level. Hire or lay off in steps of 5, or by the exact number a project or the team's upkeep is short, up to 5,000 per team.
+
+### Chief officers
+
+Every department is opened by hiring its chief: a **CMO** for Marketing, a **CTO** for Product, a **COO** for Operations and a **CFO** for Governance. Until the seat is filled you cannot hire into the department, train its teams or start anything in it. Prices, shifts and shipping are settings, so they stay available.
+
+**The shortlist.** An empty seat has three candidates, with names from the region your headquarters is in: a rising talent, an experienced hand and an industry star. Each brings one strength, at 6%, 10% or 15%, and is paid 80%, 100% or 135% of the going rate. Hiring costs a signing fee of three months' salary from the department's fund.
+
+| Role | Strengths on offer                                                                                       |
+| ---- | -------------------------------------------------------------------------------------------------------- |
+| CMO  | Awareness builds faster · reach grows faster · advertising costs less to run                             |
+| CTO  | New generations launch with more appeal · Product projects are smaller jobs · the phone ages more slowly |
+| COO  | Phones cost less to make · factories and lines cost less to build · shipping between regions costs less  |
+| CFO  | Lower interest and a bigger credit line · lower scrutiny pressure · a higher share price                 |
+
+**Pay.** The going rate for a chief officer is $15k a month for a new company and rises with revenue: double at $60M a year, about $37k at $100M. Each officer is paid **below market** (80%), **at market** or **above market** (125%) of their rate; you choose on their card and can change it at any time. The salary comes out of the department's fund with the rest of its payroll.
+
+**Loyalty** runs from 0 to 100 and starts at 60. Each month it moves with pay (−2 below market, +0.5 at market, +2 above) and results (+0.5 in a profitable month, −1 in a losing one), and falls by 1 while the department's fund is overdrawn or the board is unhappy. Cutting pay costs 10 points at once, and each round of lay-offs in the department costs 4. The card shows the mood: Committed (75+), Content (50+), Restless (30+) or Looking around.
+
+**They come to you.** From the second year, and at most once a year across the whole team, the game pauses with one of two requests:
+
+- **"Wants to renegotiate"**, after six profitable months in a row or when paid below market. Agree (pay moves up a level, loyalty +15), offer a one-off bonus of three months' salary (loyalty +8), or refuse (loyalty −15).
+- **"Has another offer"**, when an officer is Restless or worse. Match it (pay goes above market, loyalty +25), counter with a bonus (it works with a chance shown on the button, higher the more loyal they are, and is paid only if they stay), or let them go.
+
+**When someone leaves.** An officer whose loyalty sits at 5 or below for three months resigns. Either way the seat is empty: the department keeps running, but nothing new starts there until you hire from a fresh shortlist, the board loses 3 points of confidence, and a replacement's strength takes two months to start working. An officer who left for another offer joins a named rival, which sells 5% better for two years.
 
 ### What people are for
 
@@ -173,6 +197,8 @@ Both grow with **sales**. A team's size factor is last month's revenue in its re
 | Product (company-wide)  | Company's monthly revenue ÷ $2.5M |
 
 **Keeping levels running.** Every level a team has built needs half a person, times the size factor, rounded up. A Marketing team with 6 levels in a region selling $6M a month (factor 4) needs 12 people. The Headcount tile shows `have/needed` when the team is short.
+
+**Seeing it coming.** Every department screen has a **Team capacity** bar at the bottom: people on the team against the number its built levels need. It turns orange with no one to spare and red when short, and then names the level that will go and in how many months; the tile for that level pulses red with a "Lost in N mo" tag. Tapping the bar opens Headcount. The clock also stops, with a message, the first month a team falls short, a scrutiny meter crosses into action or crisis, an officer is about to resign or the board turns furious.
 
 **Losing levels.** A team smaller than that is warned in the news and on its department screen, with a one-tap "Hire N to keep it". After 3 month closes still short, it loses its highest level, and another every 3 months until it can support what is left. A lost level has to be built again at the normal price. Sales growth raises the number, so a team can fall short without anyone being laid off. A phone generation is never lost, and factories and lines are not part of this.
 
@@ -244,12 +270,16 @@ Each department has **tracks** with three levels. Levels are bought in order, ar
 
 ### Product (company-wide)
 
-| Track                                         | Level 1 cost | Each level does                                                                                                                          |
-| --------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Engineering                                   | $450k        | Appeal +5 in wealthy regions, +2 elsewhere                                                                                               |
-| Performance                                   | $450k        | Appeal +5 in emerging regions, +2 elsewhere                                                                                              |
-| Ecosystem (SDK, developer program, app store) | $500k        | Your offer pulls 6% harder in regions you have sold in for a year or more                                                                |
-| Next generation                               | $1.2M        | Launches a new phone (generations 2, 3 and 4): higher appeal and a fresh lifecycle. Takes 6 months. Half of the old stock is written off |
+| Track                                         | Level 1 cost | Each level does                                                                                                                                                                                     |
+| --------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engineering                                   | $450k        | Appeal +5 in wealthy regions, +2 elsewhere                                                                                                                                                          |
+| Performance                                   | $450k        | Appeal +5 in emerging regions, +2 elsewhere                                                                                                                                                         |
+| Ecosystem (SDK, developer program, app store) | $500k        | Your offer pulls 6% harder in regions you have sold in for a year or more                                                                                                                           |
+| Next generation                               | $1.2M        | Launches a new phone: higher appeal and a fresh lifecycle. Takes 6 months. Half of the old stock is written off. There is no last generation: from the fourth on, each costs the same as the fourth |
+
+**What a new generation keeps.** Engineering and Performance are built for the current phone, so each drops one level when a new generation launches (which can switch off Premium brand until it is back). Re-fitting a dropped level to the new phone costs half the usual price and takes half the usual time. Ecosystem belongs to the company and carries over in full. The Next generation tile says what a launch would set back before you buy it.
+
+**Falling behind.** Appeal is also judged against what else is on sale. For each generation your phone is behind the newest one any other company sells, it loses 4 appeal, up to 12. The same applies to rivals when you are ahead. So new generations keep mattering after base appeal reaches its ceiling of 97: launching keeps you level, and skipping one lets rivals date your phone. Rival phones on the Product screen shows where you stand.
 
 **Product lifecycle.** A phone starts at 85% of its appeal, reaches full appeal at 6 months, holds it until 24 months, then fades: down 15% by 48 months and falling further after that. Next generation is how you reset the clock.
 
@@ -307,9 +337,11 @@ Three outside groups watch you more closely as you grow. Each has a meter from 0
 | Law firms  | 10 per region you sell in, 8 per Ecosystem level, 6 per new generation  | Legal        | Product projects take 50% longer | Also appeal −6 everywhere                 |
 | Auditors   | 10 per region you sell in, plus up to 50 for debt near your credit line | Audit        | Interest +3 points               | Also credit limit halved                  |
 
-- **From 30**, cases become possible: lawsuits from law firms, investigations from regulators, disputes with auditors. The monthly chance is 0.4% for each point above 20 (4% at 30, 16% at 60). Each case pauses the game and asks you to settle or contest.
+- **From 30**, cases become possible: lawsuits from law firms and disputes with auditors. The monthly chance is 0.4% for each point above 20 (4% at 30, 16% at 60). Each case pauses the game and asks you to settle or contest.
+- **Regulators bring their cases region by region.** Each region you sell in has its own regulator pressure: 100 at a 30% share of that region's sales, cut by 25% for each Compliance level **in that region**. From 30 the region can open an investigation, with the same monthly chance as above, a settlement scaled to that region's sales, and odds in court set by that region's Compliance. A region brings at most one case every 12 months. Compliance 3 in a region keeps its pressure at 25 or below, so it never brings one; a region with no Compliance and a strong share will. The Compliance tile on each region's Governance screen shows the pressure there. The company-wide regulator meter still sets the standing penalties in the table.
     - **Settle**: pay the amount, at least $100k, scaling with monthly revenue and with how high the meter is.
-    - **Contest**: 40% chance of winning, plus 15 points for each level of the matching Governance track. Win and you pay nothing and the meter drops 10. Lose and you pay 2.2 times the settlement and the meter rises 10.
+    - **Contest**: the case goes to court and the ruling comes 6 months later. The chance of winning is 40%, plus 15 points for each level of the matching Governance track you hold when the ruling comes, so levels built while the case runs still count. Win and you pay nothing and the meter drops 10. Lose and you pay 2.2 times the settlement and the meter rises 10. The game pauses to tell you the ruling.
+    - A case in court sits on the warnings list (see Reading the screen), and the same group brings no new case until it is decided.
 - Each level of the matching Governance track cuts the pressure by 25%, so level 3 leaves a quarter of it.
 - Rivals are not scrutinised.
 
@@ -400,6 +432,7 @@ If several are due in the same month, the one highest in this list is shown. Eac
 ## Reading the screen
 
 - **Top bar**: the year and month, cash, the worst scrutiny meter, the board's mood, the share price against the $100 goal, and global share.
+- **Warnings list** (bottom left, above the projects in progress; on a phone, above the map buttons): everything going wrong that you can still act on. Orange is building up, red is about to cost you. Each row says what happens and when, with a bar showing how far along it is, and tapping it opens the screen that deals with it. It lists: cases in court and the months to the ruling (red in the last month); teams too small for the levels they hold and the level they are about to lose (red in the last month); a chief officer about to resign; scrutiny meters at 60 or above (red from 90) with the standing penalty; problems the board will warn you about and how long until it does (red once it has); and the board itself when it is furious.
 - **Map modes**: Share, Awareness, Profit, Rivals (who leads each region) and Supply (red where a region is short of phones, blue where it has capacity to spare, with the percentage on the label).
 - **Dashboard**: where you stand today (cash, share price, global share, profitable months, factory use, advertising), the board's mood and what drives it, the IPO checklist and dividend buttons, results for the last closed quarter and the last fiscal year against the period before, charts of the share price, cash, revenue, profit and market share, the three scrutiny meters, the department budget table, and last month in detail. The fiscal year is the calendar year.
 - **Region panel**: tap a region to open it. It shows one view at a time, the same one the map is coloured by, and its tabs switch both together. Share: your share, units sold, **Demand here, and why**, who is winning and the region's news. Awareness: awareness, reach and word of mouth. Profit: profit, revenue, selling cost and the regional price. Rivals: everyone's share and price, and your price. Supply: the factory, stock, shipping and the supply and demand chart. A region you have not entered shows the entry decision instead.
@@ -409,7 +442,7 @@ If several are due in the same month, the one highest in this list is shown. Eac
 
 ## A reasonable opening
 
-1. Split the $4M, hire 5 people into Marketing, then buy Online ads 1 and a first sales channel at home. Hire the other teams only when you have something for them to do. Leave the rest of the $4M in the bank: it has to carry about a year of losses.
+1. Split the $4M and hire your chief officers: at least a CMO and a COO on day one. Hire 5 people into Marketing, then buy Online ads 1 and a first sales channel at home. Hire the other teams only when you have something for them to do. Leave the rest of the $4M in the bank: it has to carry about a year of losses.
 1. When the factory sells out, add a shift first (quick and cheap), then hire Operations up to 10 and add a line.
 1. Buy Compliance 1 at home before your first entry, then enter the region next door.
 1. In the new region build awareness and reach. Compliance there is worth buying once regulators start paying attention.

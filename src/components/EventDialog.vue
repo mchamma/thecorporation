@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { officerOf, ROLES } from '../engine/officers';
 import { finalScore } from '../engine/scoring';
 import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { money, pct } from '../utils/format';
+import OfficerAvatar from './OfficerAvatar.vue';
 
 const game = useGameStore();
 const s = computed(() => game.state!);
 const pending = computed(() => s.value.pending);
+/** The officer a decision is about, for their portrait. */
+const officer = computed(() => (pending.value?.dept ? officerOf(game.player!, pending.value.dept) : undefined));
 const over = computed(() => s.value.status !== 'playing');
 const o = computed(() => game.objectives!);
 </script>
@@ -38,6 +42,13 @@ const o = computed(() => game.objectives!);
         </div>
 
         <div v-else-if="pending" class="modal narrow" role="alertdialog" :aria-label="pending.title">
+            <div v-if="officer" class="event-person">
+                <OfficerAvatar :name="officer.name" :region="game.player!.homeId" />
+                <div>
+                    <b>{{ officer.name }}</b>
+                    <div class="muted small">{{ ROLES[pending.dept!].name }}</div>
+                </div>
+            </div>
             <h2>{{ pending.title }}</h2>
             <p>{{ pending.text }}</p>
             <button
@@ -49,7 +60,9 @@ const o = computed(() => game.objectives!);
                 <b>{{ opt.label }}</b>
                 <span>{{ opt.desc }}</span>
             </button>
-            <p class="muted small">Time is paused until you decide. Target: a ${{ RULES.stock.target }} share price.</p>
+            <p v-if="pending.id !== 'verdict'" class="muted small">
+                Time is paused until you decide. Target: a ${{ RULES.stock.target }} share price.
+            </p>
         </div>
     </div>
 </template>

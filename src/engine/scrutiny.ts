@@ -1,9 +1,11 @@
 import { RULES } from '../industries/consumer-electronics';
+import { boost } from './officers';
 import { presentMarkets } from './market';
 import { nextRandom } from './random';
 import { globalShare } from './scoring';
-import { lvl, lvlAvg, scrutinyBand } from './tracks';
-import type { Company, GameEvent, GameState, ScrutinyKind, TrackId } from './types';
+import { lvl, lvlAvg, lvlIn, scrutinyBand } from './tracks';
+import { COUNTRY_BY_ID } from '../data/countries';
+import type { Company, CourtCase, GameEvent, GameState, ScrutinyKind, TrackId } from './types';
 
 const S = RULES.scrutiny;
 
@@ -110,36 +112,97 @@ const CASES: Record<ScrutinyKind, { title: string; text: string; settle: string;
 };
 
 /** Chance of winning a contested case: better with each level of the matching Governance track. */
-export function fightOdds(company: Company, kind: ScrutinyKind): number {
+export function fightOdds(company: Company, kind: ScrutinyKind, regionId?: string): number {
     const track = SCRUTINY_KINDS.find((k) => k.id === kind)!.track;
-    return Math.min(0.9, S.fightWin + S.fightWinPerLevel * lvl(company, track));
+    // A regulator's case is argued where it was brought, with the Compliance that region has.
+    const level = regionId && kind === 'regulators' ? lvlIn(company, track, regionId) : lvl(company, track);
+    return Math.min(0.9, S.fightWin + S.fightWinPerLevel * level);
 }
 
-/** Settle (accept) or contest a case. Returns the news text. */
+/**
+ * How closely one region's regulators are watching (0-100): your share of that region's sales, held
+ * down by the Compliance you have built there. Cases become possible from the watch line.
+ */
+export function localPressure(company: Company, regionId: string): number {
+    const m = company.markets[regionId];
+    if (!m?.present) return 0;
+    return Math.round(
+        100 *
+            Math.min(1, m.share / S.shareFull) *
+            (1 - S.cutPerLevel * lvlIn(company, 'compliance', regionId)) *
+            (1 - boost(company, 'compliance'))
+    );
+}
+
+/** What losing a contested case costs: a multiple of the settlement that was on offer. */
+export function lossBill(amount: number): number {
+    return Math.round((amount * S.fightLossMult) / 10_000) * 10_000;
+}
+
+/**
+ * Settle (accept) or contest a case. Settling is paid at once. Contesting sends the case to court:
+ * the ruling comes months later, at the odds the company has by then. Returns the news text.
+ */
 export function resolveCase(
-    state: GameState,
     company: Company,
     kind: ScrutinyKind,
     amount: number,
-    settle: boolean
+    settle: boolean,
+    title = 'The case',
+    countryId?: string
 ): string {
+    const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
+    if (settle) {
+        company.cash -= amount;
+        company.monthSpend += amount;
+        return `You settled for ${cost(amount)}.`;
+    }
+    company.cases.push({ kind, countryId, title, amount, left: S.caseMonths, total: S.caseMonths });
+    return `You are contesting it. A ruling is expected in ${S.caseMonths} months; losing would cost ${cost(lossBill(amount))}.`;
+}
+
+/** The ruling on a contested case: won (scrutiny eases) or lost (damages, and scrutiny rises). */
+export function ruleOnCase(state: GameState, company: Company, c: CourtCase): { won: boolean; text: string } {
+    const { kind, amount } = c;
     const pay = (n: number) => {
         company.cash -= n;
         company.monthSpend += n;
     };
     const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
-    if (settle) {
-        pay(amount);
-        return `You settled for ${cost(amount)}.`;
-    }
-    if (nextRandom(state) < fightOdds(company, kind)) {
+    if (nextRandom(state) < fightOdds(company, kind, c.countryId)) {
         company.scrutiny[kind] = Math.max(0, company.scrutiny[kind] - S.fightSwing);
-        return `You contested it and won. Nothing to pay, and scrutiny eases by ${S.fightSwing}.`;
+        return { won: true, text: `You contested it and won. Nothing to pay, and scrutiny eases by ${S.fightSwing}.` };
     }
-    const bill = Math.round((amount * S.fightLossMult) / 10_000) * 10_000;
+    const bill = lossBill(amount);
     pay(bill);
     company.scrutiny[kind] = Math.min(100, company.scrutiny[kind] + S.fightSwing);
-    return `You contested it and lost: ${cost(bill)} in damages and costs, and scrutiny rises by ${S.fightSwing}.`;
+    return {
+        won: false,
+        text: `You contested it and lost: ${cost(bill)} in damages and costs, and scrutiny rises by ${S.fightSwing}.`
+    };
+}
+
+/**
+ * Monthly: contested cases move toward their ruling. A ruling stops the game to tell the player how
+ * it ended, so it waits a month if another decision is already on the table.
+ */
+export function updateCases(state: GameState, company: Company, events: GameEvent[]): void {
+    for (const c of company.cases) c.left = Math.max(0, c.left - 1);
+    const due = company.cases.find((c) => c.left === 0);
+    if (!due || state.pending) return;
+    company.cases.splice(company.cases.indexOf(due), 1);
+    const { won, text } = ruleOnCase(state, company, due);
+    const title = `${due.title}: ${won ? 'you won' : 'you lost'}`;
+    events.push({ month: state.month, kind: won ? 'good' : 'bad', title, text, countryId: due.countryId });
+    state.pending = {
+        id: 'verdict',
+        source: due.kind,
+        countryId: due.countryId,
+        title,
+        text,
+        amount: 0,
+        options: [{ label: 'Continue', desc: won ? 'The case is closed.' : 'The bill has been paid from cash.' }]
+    };
 }
 
 export const BAND_NAMES = ['Calm', 'Watch', 'Action', 'Crisis'];
@@ -156,7 +219,8 @@ export function scrutinyPressure(state: GameState, company: Company, kind: Scrut
         raw =
             S.perMarket * markets +
             S.perEcosystem * lvl(company, 'ecosystem') +
-            S.perGeneration * lvl(company, 'nextgen');
+            // Counted up to the third new generation: after that a launch is routine for the lawyers too.
+            S.perGeneration * Math.min(S.generationsCounted, lvl(company, 'nextgen'));
         track = 'legal';
     } else {
         // Measured against the plain credit line, so an audit penalty cannot feed itself.
@@ -164,8 +228,9 @@ export function scrutinyPressure(state: GameState, company: Company, kind: Scrut
         raw = S.perMarket * markets + S.debtWeight * Math.min(1, company.debt / line);
         track = 'audit';
     }
-    const base = Math.round(Math.min(100, raw) * (1 - S.cutPerLevel * lvlAvg(company, track)));
-    return base;
+    return Math.round(
+        Math.min(100, raw) * (1 - S.cutPerLevel * lvlAvg(company, track)) * (1 - boost(company, 'compliance'))
+    );
 }
 
 /** Monthly: meters drift toward their pressure; high meters bring fines and standing penalties. */
@@ -198,30 +263,41 @@ export function updateScrutiny(state: GameState, company: Company, events: GameE
             });
         }
 
-        const now = company.scrutiny[kind.id];
-        if (now < S.watch || nextRandom(state) >= (now - 20) * S.fineChance) continue;
-        const amount =
-            Math.round(Math.max(100_000, company.last.revenue * S.fineRevenue * (now / 50)) / 10_000) * 10_000;
-        // One case at a time: it waits for the player's answer.
-        if (state.pending) continue;
-        const pool = CASES[kind.id];
-        const c = pool[Math.floor(nextRandom(state) * pool.length) % pool.length];
-        const bill = Math.round((amount * S.fightLossMult) / 10_000) * 10_000;
-        const odds = Math.round(fightOdds(company, kind.id) * 100);
-        const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
-        state.pending = {
-            id: 'scrutiny',
-            source: kind.id,
-            title: c.title,
-            text: `${c.text} ${kind.name} scrutiny is at ${Math.round(now)}.`,
-            amount,
-            options: [
-                {
-                    label: `${c.fight} (${odds}% chance)`,
-                    desc: `Win: pay nothing and scrutiny −${S.fightSwing}. Lose: pay ${cost(bill)} and scrutiny +${S.fightSwing}. Each ${kind.track} level improves the odds.`
-                },
-                { label: `${c.settle} (${cost(amount)})`, desc: 'Pay now and move on.' }
-            ]
-        };
+        // Regulators act region by region, where Compliance lags; law firms and auditors go after the company.
+        const regions = kind.id === 'regulators' ? presentMarkets(company) : [undefined];
+        for (const regionId of regions) {
+            const now = regionId ? localPressure(company, regionId) : company.scrutiny[kind.id];
+            if (now < S.watch) continue;
+            if (regionId && state.month - (company.lastLocalCase[regionId] ?? -Infinity) < S.regionCaseGap) continue;
+            if (nextRandom(state) >= (now - 20) * S.fineChance) continue;
+            const revenue = regionId ? company.markets[regionId].revenue : company.last.revenue;
+            const amount = Math.round(Math.max(100_000, revenue * S.fineRevenue * (now / 50)) / 10_000) * 10_000;
+            // One case at a time: it waits for the player's answer, and for any case already in court.
+            if (state.pending || company.cases.some((c) => c.kind === kind.id && c.countryId === regionId)) continue;
+            const pool = CASES[kind.id];
+            const c = pool[Math.floor(nextRandom(state) * pool.length) % pool.length];
+            const bill = lossBill(amount);
+            const odds = Math.round(fightOdds(company, kind.id, regionId) * 100);
+            const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
+            const region = regionId ? COUNTRY_BY_ID[regionId].name : '';
+            if (regionId) company.lastLocalCase[regionId] = state.month;
+            state.pending = {
+                id: 'scrutiny',
+                source: kind.id,
+                countryId: regionId,
+                title: regionId ? `${c.title} in ${region}` : c.title,
+                text: regionId
+                    ? `${c.text} Regulators in ${region} are watching you at ${now} of 100: you hold ${Math.round(company.markets[regionId].share * 100)}% of sales there with Compliance level ${lvlIn(company, 'compliance', regionId)}.`
+                    : `${c.text} ${kind.name} scrutiny is at ${Math.round(now)}.`,
+                amount,
+                options: [
+                    {
+                        label: `${c.fight} (${odds}% chance)`,
+                        desc: `The ruling comes in ${S.caseMonths} months. Win: pay nothing and scrutiny −${S.fightSwing}. Lose: pay ${cost(bill)} and scrutiny +${S.fightSwing}. Each ${kind.track} level you hold ${regionId ? `in ${region} ` : ''}by then improves the odds.`
+                    },
+                    { label: `${c.settle} (${cost(amount)})`, desc: 'Pay now and move on.' }
+                ]
+            };
+        }
     }
 }

@@ -7,6 +7,9 @@ const A = RULES.advisor;
 
 interface Check {
     kind: WarningKind;
+    /** Short name for the list of open problems, and the screen that fixes it. */
+    label: string;
+    panel: AdvisorWarning['panel'];
     /** Months the problem must go unaddressed before the board steps in. */
     patience: number;
     /** True while the problem is present and nothing is being done about it. */
@@ -21,6 +24,8 @@ const building = (p: Company, id: string) => p.active.some((a) => a.defId === id
 const CHECKS: Check[] = [
     {
         kind: 'finance',
+        label: 'Losing money',
+        panel: 'report',
         patience: A.financeMonths,
         // A start-up is expected to lose money at first: the board only counts losses after that.
         ignored: (s, p) => p.last.profit < 0 && s.month > A.startupMonths,
@@ -33,6 +38,8 @@ const CHECKS: Check[] = [
     },
     {
         kind: 'scrutiny',
+        label: 'Scrutiny ignored',
+        panel: 'governance',
         patience: A.scrutinyMonths,
         ignored: (_s, p) =>
             SCRUTINY_KINDS.some((k) => scrutinyBand(p, k.id) >= 2 && lvl(p, k.track) < 3 && !building(p, k.track)),
@@ -48,6 +55,8 @@ const CHECKS: Check[] = [
     },
     {
         kind: 'capacity',
+        label: 'Sold out: buyers turned away',
+        panel: 'operations',
         patience: A.capacityMonths,
         ignored: (_s, p) =>
             p.last.unitsDemanded > p.last.unitsSold * A.shortfall && !building(p, 'factory') && !building(p, 'line'),
@@ -60,17 +69,21 @@ const CHECKS: Check[] = [
     },
     {
         kind: 'maturity',
+        label: 'Your phone is ageing',
+        panel: 'product',
         patience: 1,
-        ignored: (_s, p) => p.product.ageMonths >= A.productAge && lvl(p, 'nextgen') < 3 && !building(p, 'nextgen'),
+        ignored: (_s, p) => p.product.ageMonths >= A.productAge && !building(p, 'nextgen'),
         build: (_s, p) => ({
             title: 'Your phone is showing its age',
-            text: `Generation ${p.product.generation} is ${p.product.ageMonths} months old and its appeal is fading a little more every month. Rivals with newer phones will take your buyers. Start the next generation in Product.`,
+            text: `Generation ${p.product.generation} is ${Math.round(p.product.ageMonths)} months old and its appeal is fading a little more every month. Rivals with newer phones will take your buyers. Start the next generation in Product.`,
             panel: 'product',
             action: 'Open Product'
         })
     },
     {
         kind: 'advertising',
+        label: 'Advertising on hold',
+        panel: 'budget',
         patience: A.advertisingMonths,
         ignored: (_s, p) => p.marketingPaused,
         build: (_s, _p, months) => ({
@@ -81,6 +94,28 @@ const CHECKS: Check[] = [
         })
     }
 ];
+
+/** Problems being ignored right now: how long each has run, and whether the board has already warned about it. */
+export function openProblems(state: GameState) {
+    const adv = state.advisor;
+    return CHECKS.filter((c) => (adv.streaks[c.kind] ?? 0) > 0).map((c) => {
+        const months = adv.streaks[c.kind] ?? 0;
+        const warned = adv.fired.includes(c.kind);
+        return {
+            kind: c.kind,
+            label: c.label,
+            panel: c.panel,
+            months,
+            warned,
+            patience: c.patience,
+            /** Months until the board steps in, or null if it already has or has no warnings left. */
+            left:
+                warned || adv.fired.length >= A.maxWarnings
+                    ? null
+                    : Math.max(1, c.patience - months, A.quietMonths - state.month)
+        };
+    });
+}
 
 /**
  * The board steps in when a problem has been ignored for a long time. Each kind of warning is

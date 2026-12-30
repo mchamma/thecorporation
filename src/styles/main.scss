@@ -523,8 +523,39 @@ select {
     border: 1px solid var(--line);
     border-radius: 8px;
     font-size: 12px;
-    max-height: 150px;
+    max-height: 210px;
     overflow: auto;
+}
+
+/* A warning in the list: orange while it builds up, red when it is about to cost you. Tap to go and fix it. */
+.proj.alert {
+    --tone: var(--warn);
+    width: 100%;
+    padding: 4px 0 4px 8px;
+    border: 0;
+    border-left: 3px solid var(--tone);
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &.bad {
+        --tone: var(--bad);
+    }
+
+    /* Name on one line, what happens and when on the next. */
+    .grow {
+        flex-basis: 100%;
+    }
+
+    .when {
+        color: var(--tone);
+    }
+
+    .progress i {
+        background: var(--tone);
+    }
 }
 
 .proj {
@@ -680,16 +711,35 @@ select {
 
 .init {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: 10px 0;
     border-top: 1px solid var(--line);
 
+    /* The text keeps a readable width; a button too wide to sit beside it drops underneath. */
     .init-main {
-        flex: 1;
+        flex: 1 1 200px;
         min-width: 0;
         display: grid;
         gap: 3px;
+    }
+
+    /* A button with a second line (borrowing terms) takes the full width, with the terms under the label. */
+    .btn.two-line {
+        flex: 1 1 100%;
+        display: grid;
+        justify-items: center;
+        gap: 2px;
+        min-height: 48px;
+        padding-block: 8px;
+        white-space: normal;
+
+        small {
+            font-size: 11px;
+            font-weight: 400;
+            opacity: 0.85;
+        }
     }
 
     .init-name {
@@ -1037,8 +1087,25 @@ select {
         }
     }
 
+    /* No room for the project list on a phone, but warnings still show, above the map buttons. */
     .feed {
         display: none;
+
+        &.has-alerts {
+            display: grid;
+            left: 8px;
+            right: 8px;
+            width: auto;
+            bottom: calc(160px + env(safe-area-inset-bottom));
+
+            .projects {
+                max-height: 104px;
+            }
+
+            .proj:not(.alert) {
+                display: none;
+            }
+        }
     }
 
     .map-tools,
@@ -1391,6 +1458,28 @@ h3.group {
         border: 1px solid var(--line);
         font-size: 10px;
         line-height: 16px;
+    }
+
+    /* A level about to be lost because the team is too small for it. */
+    &.lapsing {
+        border-color: var(--bad);
+        animation: lapse-pulse 1.2s ease-in-out infinite;
+    }
+
+    .lapse {
+        position: absolute;
+        left: 50%;
+        top: -10px;
+        transform: translateX(-50%);
+        padding: 1px 6px;
+        border-radius: 8px;
+        background: var(--bad);
+        color: #fff;
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 14px;
+        white-space: nowrap;
+        z-index: 1;
     }
 
     &:hover {
@@ -2498,7 +2587,7 @@ button.stock-kpi {
 
 .dept-bar {
     display: grid;
-    grid-template-columns: 150px repeat(3, minmax(0, 1fr));
+    grid-template-columns: 150px repeat(4, minmax(0, 1fr));
     gap: 16px;
     align-items: center;
     padding: 10px 16px;
@@ -2526,6 +2615,7 @@ button.stock-kpi {
     .dmeter {
         --tone: var(--accent);
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 6px;
         min-width: 0;
 
@@ -2535,6 +2625,14 @@ button.stock-kpi {
 
         &.bad {
             --tone: var(--bad);
+
+            .dmeter-head span {
+                color: var(--bad);
+            }
+        }
+
+        &.tap {
+            cursor: pointer;
         }
     }
 
@@ -2546,7 +2644,14 @@ button.stock-kpi {
         color: var(--ink-2);
         white-space: nowrap;
 
+        span {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
         b {
+            flex: 0 0 auto;
             color: var(--ink);
             overflow: hidden;
             text-overflow: ellipsis;
@@ -2614,9 +2719,19 @@ button.stock-kpi {
     }
 
     .dept-bar {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 10px 12px;
         padding: 10px;
+
+        /* The team bar sits beside the budget; the three department meters share the next row. */
+        .budget,
+        .dmeter.tap {
+            grid-column: span 3;
+        }
+
+        .dmeter:not(.tap) {
+            grid-column: span 2;
+        }
     }
 }
 
@@ -2995,5 +3110,55 @@ button.share-kpi {
         grid-template-columns: repeat(4, auto);
         gap: 2px 10px;
         font-size: 12px;
+    }
+}
+
+// Officer portraits
+.avatar {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2px solid var(--line);
+}
+
+.dept-title .avatar {
+    width: 40px;
+    height: 40px;
+}
+
+.inspector .insp-head .avatar {
+    width: 56px;
+    height: 56px;
+}
+
+/* A candidate's button: portrait on the left, name and terms beside it. */
+.inspector .btn.big.person {
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 12px;
+    justify-items: start;
+    text-align: left;
+
+    .avatar {
+        grid-row: 1 / span 2;
+        align-self: center;
+    }
+}
+
+.event-person {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+
+    .avatar {
+        width: 56px;
+        height: 56px;
+    }
+}
+
+@keyframes lapse-pulse {
+    50% {
+        box-shadow: 0 0 0 4px rgba(235, 98, 99, 0.35);
     }
 }

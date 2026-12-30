@@ -1,3 +1,4 @@
+import { RULES } from '../industries/consumer-electronics';
 import type { ProductState } from './types';
 
 export type LifecyclePhase = 'Launch' | 'Growth' | 'Maturity' | 'Decline';
@@ -15,6 +16,12 @@ export function lifecycleMultiplier(ageMonths: number): number {
     if (ageMonths < 24) return 1;
     if (ageMonths < 48) return 1 - (0.15 * (ageMonths - 24)) / 24;
     return Math.max(0.4, 0.85 - 0.012 * (ageMonths - 48));
+}
+
+/** Appeal a phone loses for being generations behind the newest one on sale. */
+export function datedPenalty(genBehind: number): number {
+    const N = RULES.newModel;
+    return Math.min(N.behindMax, N.behindAppeal * Math.max(0, genBehind));
 }
 
 export function effectiveAppeal(product: ProductState): number {

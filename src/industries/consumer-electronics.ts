@@ -1,4 +1,5 @@
 import GAME from '../rules/game.json';
+import OFFICERS from '../rules/officers.json';
 import STAFF from '../rules/staff.json';
 import SUPPLY from '../rules/supply.json';
 /** Tunable rules for the smartphone industry. All money is fictional USD in whole dollars. */
@@ -52,6 +53,20 @@ export const RULES = {
     /** A regional level costs its list price x (base + perSize x region size / a large market). */
     regionCost: { base: 0.3, perSize: 0.5 },
     trackCostPerMarket: 0.3,
+    /**
+     * A new phone generation: work done on the old model's hardware has to be done again for the new one.
+     * Each listed track drops by `levelsLost` at launch; re-fitting a dropped level costs and takes this
+     * share of the normal price and time. Tracks not listed belong to the company and carry over.
+     */
+    newModel: {
+        tracks: ['design', 'performance'] as const,
+        levelsLost: 1,
+        /** Appeal lost for each generation a phone is behind the newest one on sale, and the most that can cost. */
+        behindAppeal: 4,
+        behindMax: 12,
+        refitCost: 0.5,
+        refitTime: 0.5
+    },
     tracks: {
         adStrong: 0.1,
         adWeak: 0.05,
@@ -115,6 +130,7 @@ export const RULES = {
         perMarket: 10,
         perEcosystem: 8,
         perGeneration: 6,
+        generationsCounted: 3,
         debtWeight: 50,
         /** Monthly chance of a fine per point of scrutiny above 20. */
         /** Contesting a case: chance of winning, the bill if you lose (times the settlement) and the swing in the meter. */
@@ -122,6 +138,10 @@ export const RULES = {
         fightWinPerLevel: 0.15,
         fightLossMult: 2.2,
         fightSwing: 10,
+        /** Months a contested case takes to reach a ruling. */
+        caseMonths: 6,
+        /** Regulators act region by region: months before the same region can bring another case. */
+        regionCaseGap: 12,
         fineChance: 0.004,
         /** Fine as a share of monthly revenue at scrutiny 50. */
         fineRevenue: 0.1,
@@ -131,6 +151,9 @@ export const RULES = {
         interestPenalty: 0.03,
         creditPenalty: 0.5
     },
+
+    /** Chief officers: pay, loyalty and the events around them. See src/rules/officers.json. */
+    officers: OFFICERS,
 
     /** Headcount: tweak the numbers in src/rules/staff.json (explained in src/rules/README.md). */
     staff: {

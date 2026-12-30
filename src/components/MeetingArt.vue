@@ -3,10 +3,10 @@ import { computed } from 'vue';
 
 /**
  * Marketing in one region as its team in a meeting room: people in suits around a conference table,
- * one seat filled for every five on the team (empty chairs for the rest), and a wall screen charting
+ * one seat filled for every five on the team (empty chairs for the rest, the CMO in the middle), and a wall screen charting
  * the region's awareness and reach.
  */
-const props = defineProps<{ awareness: number; reach: number; people: number }>();
+const props = defineProps<{ awareness: number; reach: number; people: number; chief?: boolean }>();
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
 interface Seat {
@@ -31,7 +31,8 @@ const FRONT: Seat[] = [
 const ORDER = ['b0', 'f0', 'b1', 'f1', 'b2'];
 const seated = computed(() => {
     const n = props.people > 0 ? Math.min(ORDER.length, Math.max(1, Math.ceil(props.people / 5))) : 0;
-    return new Set(ORDER.slice(0, n));
+    // The CMO chairs the meeting from the middle seat, even before there is a team.
+    return new Set(ORDER.slice(0, Math.max(n, props.chief ? 1 : 0)));
 });
 </script>
 

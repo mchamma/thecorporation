@@ -79,6 +79,29 @@ The skill ladder, lowest first. Every team starts at the first skill and is trai
 | `trainingCostPerPerson` | One-off cost per person to train a team up to this skill                                                           |
 | `trainingMonths`        | How long that training takes. The team keeps working meanwhile; the skill and the higher salary start when it ends |
 
+## officers.json
+
+Chief officers: one per department, hired from a shortlist of three.
+
+| Field                                                                                      | Meaning                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `basePayPerMonth`                                                                          | The going monthly rate for a chief officer at a company with no revenue                                                                                                                                                             |
+| `payDoublesAtAnnualRevenue`                                                                | Annual revenue at which that rate has doubled. The rate is base × √(1 + 3 × annual revenue ÷ this)                                                                                                                                  |
+| `signingMonths`                                                                            | Months of salary paid as a one-off fee when hiring                                                                                                                                                                                  |
+| `onboardingMonths`                                                                         | Months before a replacement's trait takes effect (the founding team starts at once)                                                                                                                                                 |
+| `tiers`                                                                                    | The three kinds of candidate: `name`, `strength` of the trait and `pay` relative to the going rate                                                                                                                                  |
+| `payLevels`                                                                                | What below, at and above market pay as a share of the officer's rate                                                                                                                                                                |
+| `loyalty`                                                                                  | Starting loyalty; the monthly change for each pay level, for a profitable or losing month, an overdrawn fund and an unhappy board; and the one-off change for a round of lay-offs and for a pay cut                                 |
+| `events.quietMonths`, `events.monthsBetween`                                               | No officer asks for anything before this month, and how long the whole team stays quiet after one does                                                                                                                              |
+| `events.raiseChance`, `events.raiseAfterProfitMonths`                                      | Monthly chance of a raise request, and the run of profitable months that earns one                                                                                                                                                  |
+| `events.raiseLoyalty`, `events.bonusMonths`, `events.bonusLoyalty`, `events.refuseLoyalty` | Loyalty gained by agreeing, the size of the bonus in months of salary and what it gains, and what refusing costs                                                                                                                    |
+| `events.offerChance`, `events.restlessBelow`, `events.matchLoyalty`                        | Monthly chance of an outside offer for an officer below this loyalty, and what matching it gains                                                                                                                                    |
+| `events.resignBelow`, `events.resignMonths`                                                | Loyalty at or below which an officer is on the way out, and how many months of it make them resign                                                                                                                                  |
+| `departure`                                                                                | Board confidence lost when an officer leaves, and the size and length of the boost a rival gets from hiring one                                                                                                                     |
+| `names`                                                                                    | Candidates' names, by region: a company's shortlists draw from the region it is headquartered in. `longHair` lists the names whose portrait is drawn with longer hair; everything else about a portrait is worked out from the name |
+
+What each trait does is defined in `src/engine/officers.ts` (`TRAITS`), with the size taken from the tier's `strength`.
+
 ## actions.json
 
 One entry per action. Tracks have three entries, one per level; `capacity` and `entry` have one, used every time.

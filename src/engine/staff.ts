@@ -3,6 +3,7 @@ import { INITIATIVE_BY_ID, TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
 import { allFactoryWorkers, allShiftWages } from './factory';
+import { noteLayoff, officerSalary, vacancyBlocker } from './officers';
 import { costIndex, isRegionalTrack } from './tracks';
 import type { ActiveInitiative, Company, Dept, GameEvent, GameState, InitiativeDef, InitiativeEffect } from './types';
 
@@ -229,6 +230,8 @@ export function trainCost(company: Company, key: string): number {
 
 export function trainBlocker(company: Company, key: string): string | null {
     if (!teamExists(company, key)) return 'No such team';
+    const vacant = vacancyBlocker(company, teamDept(key));
+    if (vacant) return vacant;
     if (skillOf(company, key) >= TOP_SKILL) return `Already ${skillName(TOP_SKILL)}`;
     if (trainingLeft(company, key) > 0) return 'Training already under way';
     if (teamSize(company, key) <= 0) return 'Nobody to train';
@@ -275,6 +278,8 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
 export function payroll(company: Company, dept: Dept): number {
     let total = 0;
     for (const key in company.staff) if (teamDept(key) === dept) total += teamPayroll(company, key);
+    // The department's chief officer is paid from its fund too.
+    total += officerSalary(company, dept);
     // Shift workers in the factories are paid from the Operations fund.
     return dept === 'operations' ? total + allShiftWages(company) : total;
 }
@@ -291,6 +296,7 @@ export function headcount(company: Company): number {
 export function totalPayroll(company: Company): number {
     let total = 0;
     for (const key in company.staff) total += teamPayroll(company, key);
+    for (const d of ['growth', 'product', 'operations', 'governance'] as Dept[]) total += officerSalary(company, d);
     return total + allShiftWages(company);
 }
 
@@ -315,6 +321,8 @@ const validPeople = (people: number) => Number.isInteger(people) && people >= 1 
 export function hireBlocker(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
     if (!teamExists(company, key)) return 'No such team';
     if (!validSteps(steps) || !validPeople(people)) return 'Invalid number of people';
+    const vacant = vacancyBlocker(company, teamDept(key));
+    if (vacant) return vacant;
     const cost = hireCost(company, key, steps, people);
     if (teamSize(company, key) + people > S.maxTeam) return `A team tops out at ${S.maxTeam} people`;
     if (cost > budgetLeft(company, teamDept(key)))
@@ -359,6 +367,7 @@ export function layOff(
     company.cash -= cost;
     company.monthSpend += cost;
     company.staff[key] = teamSize(company, key) - people;
+    noteLayoff(company, teamDept(key));
     if (company.isPlayer) state.board.sentiment = Math.max(0, state.board.sentiment - S.layoffBoard);
     return null;
 }

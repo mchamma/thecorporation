@@ -89,6 +89,17 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
         const shares = { growth: 0.4, product: 0.15, operations: 0.3, governance: 0.1 };
         s = applyCommand(s, { type: 'setBudgets', shares }).state;
     }
+    // Fill every empty chief officer's seat: the experienced candidate, or the cheaper one if the fund is short.
+    for (const dept of DEPT_IDS) {
+        if (getPlayer(s).officers[dept]) continue;
+        for (const index of [1, 0]) {
+            const r = applyCommand(s, { type: 'hireOfficer', dept, index });
+            if (r.ok) {
+                s = r.state;
+                break;
+            }
+        }
+    }
 
     // Shareholders: list as soon as the company qualifies, and pay out cash the business does not need.
     if (!s.stock.public && ipoChecks(s, getPlayer(s)).every((c) => c.met))

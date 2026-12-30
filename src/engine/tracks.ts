@@ -1,4 +1,5 @@
 import { COUNTRIES, COUNTRY_BY_ID, REGULATED_IDS } from '../data/countries';
+import { boost } from './officers';
 import { COMBOS, INITIATIVE_BY_ID, type ComboDef } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import type { Company, CountryDef, InitiativeDef, InitiativeEffect, ScrutinyKind, TrackId } from './types';
@@ -200,7 +201,7 @@ export function annualInterestRate(company: Company, month: number): number {
         L.perComplianceLevel * lvl(company, 'compliance') +
         L.perAuditLevel * lvl(company, 'audit') +
         L.perYearInBusiness * years;
-    const rate = Math.max(L.minInterestRate, L.baseInterestRate - earned);
+    const rate = Math.max(L.minInterestRate, L.baseInterestRate - earned - boost(company, 'banker') / 5);
     return rate + (scrutinyBand(company, 'auditors') >= 2 ? RULES.scrutiny.interestPenalty : 0);
 }
 

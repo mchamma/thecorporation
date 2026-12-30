@@ -186,8 +186,24 @@ export interface Company {
     /** Skill of each team (index into the skill ladder), and months left on a training in progress. */
     skill: Record<string, number>;
     training: Record<string, number>;
+    /** The chief officer of each department; a department without one cannot start anything new. */
+    officers: Partial<Record<Dept, Officer>>;
+    /** The shortlist for each empty seat. */
+    candidates: Partial<Record<Dept, Candidate[]>>;
+    /** Month of the last renegotiation or outside offer. */
+    officerEvent: number;
+    /** A rival that hired one of the player's officers sells a little better until this month. */
+    poached?: { dept: Dept; until: number };
     /** Month closes each team has spent too small for the levels it holds; a level is lost when it runs out. */
     shortMonths: Record<string, number>;
+    /** Generations this company's phone is behind the newest one on sale from anyone else. */
+    genBehind: number;
+    /** Levels a new phone generation set back, by track: each can be re-fitted to the new model at a discount. */
+    refit: Partial<Record<InitiativeEffect, number>>;
+    /** The month a regulator last brought a case in each region: one region is not hit twice in quick succession. */
+    lastLocalCase: Record<string, number>;
+    /** Contested cases waiting for a ruling. */
+    cases: CourtCase[];
     supplyResilience: number;
     /** Outside scrutiny, 0-100 each. Only the player is scrutinised. */
     scrutiny: Record<ScrutinyKind, number>;
@@ -216,8 +232,64 @@ export interface Modifier {
     label: string;
 }
 
+export type PayLevel = 'below' | 'market' | 'above';
+export type OfficerTrait =
+    | 'brand'
+    | 'channels'
+    | 'lean_ads'
+    | 'design'
+    | 'shipper'
+    | 'platform'
+    | 'cost'
+    | 'scaler'
+    | 'logistics'
+    | 'banker'
+    | 'compliance'
+    | 'investor';
+
+/** Someone on a shortlist for a chief officer's seat. */
+export interface Candidate {
+    name: string;
+    trait: OfficerTrait;
+    /** Standing: 0 rising talent, 1 experienced, 2 industry star. */
+    tier: number;
+    /** How strong the trait is, as a fraction. */
+    strength: number;
+    /** Pay relative to the market rate for a company this size. */
+    rate: number;
+}
+
+/** A chief officer in their seat. */
+export interface Officer extends Candidate {
+    pay: PayLevel;
+    /** 0 to 100: how happy they are to stay. */
+    loyalty: number;
+    /** Month they joined. */
+    since: number;
+    /** Months before their trait takes effect. */
+    onboarding: number;
+    /** Month closes in a row with loyalty at rock bottom. */
+    low: number;
+}
+
+/** A case the company chose to contest, waiting for its ruling. */
+export interface CourtCase {
+    kind: ScrutinyKind;
+    /** For a regulator's case: the region it was brought in. */
+    countryId?: string;
+    title: string;
+    /** What settling would have cost; losing costs a multiple of it. */
+    amount: number;
+    /** Month closes until the ruling, and how long the case runs in all. */
+    left: number;
+    total: number;
+}
+
 export interface PendingDecision {
-    id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny';
+    /** A `verdict` only reports how a contested case ended: there is nothing to choose. */
+    id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny' | 'verdict' | 'officer_raise' | 'officer_offer';
+    /** For officer decisions: whose seat. */
+    dept?: Dept;
     /** For scrutiny cases: who brought it. */
     source?: ScrutinyKind;
     title: string;
@@ -292,7 +364,7 @@ export interface DemandDrivers {
 }
 
 export interface GameState {
-    version: 25;
+    version: 30;
     seed: number;
     rng: number;
     month: number;
@@ -339,6 +411,8 @@ export type GameCommand =
     | { type: 'hire'; team: string; steps?: number; people?: number }
     | { type: 'layOff'; team: string; steps?: number; people?: number }
     | { type: 'train'; team: string }
+    | { type: 'hireOfficer'; dept: Dept; index: number }
+    | { type: 'setOfficerPay'; dept: Dept; pay: PayLevel }
     | { type: 'setTransfer'; countryId: string; on: boolean }
     | { type: 'setShifts'; countryId: string; shifts: number }
     | { type: 'launchIpo' }

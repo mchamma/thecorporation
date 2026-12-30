@@ -1,6 +1,7 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { RULES } from '../industries/consumer-electronics';
-import { effectiveAppeal } from './product';
+import { datedPenalty, effectiveAppeal } from './product';
+import { boost, poachBoost } from './officers';
 import { teamKey, teamSize } from './staff';
 import {
     adCeilingBonus,
@@ -86,7 +87,9 @@ export function localAppeal(company: Company, country: CountryDef): number {
     // A court injunction (law-firm scrutiny in crisis) strips features from the product.
     const injunction = scrutinyBand(company, 'lawsuits') >= 3 ? RULES.scrutiny.appealPenalty : 0;
     return (
-        effectiveAppeal(company.product) +
+        effectiveAppeal(company.product) -
+        // A newer phone from anyone else makes this one look dated.
+        datedPenalty(company.genBehind) +
         company.markets[country.id].appealBonus +
         trackAppeal(company, country) -
         injunction
@@ -110,7 +113,9 @@ export function offerScore(state: GameState, company: Company, country: CountryD
         appeal *
         appeal *
         priceFactor *
-        loyalty
+        loyalty *
+        // A rival that hired one of the player's officers sells a little better for a while.
+        poachBoost(state, company)
     );
 }
 
@@ -224,7 +229,7 @@ export function awarenessCeiling(company: Company, countryId: string): number {
 }
 
 export function awarenessRate(company: Company, countryId: string): number {
-    return RULES.awarenessGrowth * awarenessSpeedMult(company, countryId);
+    return RULES.awarenessGrowth * awarenessSpeedMult(company, countryId) * (1 + boost(company, 'brand'));
 }
 
 export function reachPlateau(company: Company, countryId: string): number {
@@ -234,7 +239,7 @@ export function reachPlateau(company: Company, countryId: string): number {
 }
 
 export function reachSpeed(company: Company, countryId: string): number {
-    return RULES.reachGrowth * reachSpeedMult(company, countryId);
+    return RULES.reachGrowth * reachSpeedMult(company, countryId) * (1 + boost(company, 'channels'));
 }
 
 /** Monthly upkeep of the advertising levels held: scales with the size of the markets you sell in. */
@@ -243,7 +248,7 @@ export function marketingCost(company: Company): number {
     // Media is priced locally, like wages.
     for (const c of COUNTRIES)
         if (company.markets[c.id].present) cost += c.marketSize * adUpkeepPerUnit(company, c.id) * costIndex(c.id);
-    return Math.round(cost);
+    return Math.round(cost * (1 - boost(company, 'lean_ads')));
 }
 
 /** Total size of the markets a company sells in, the base for advertising upkeep. */

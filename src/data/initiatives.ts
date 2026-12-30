@@ -22,7 +22,9 @@ function track(
     name: string,
     desc: string,
     base: number,
-    levels: [string, string?][]
+    levels: [string, string?][],
+    /** Can be bought again without limit: each time past the listed levels is priced and planned like the last. */
+    endless = false
 ): InitiativeDef {
     return {
         id,
@@ -35,7 +37,7 @@ function track(
         duration: plan(id).months,
         people: plan(id).people,
         skill: plan(id).skill,
-        maxTimes: levels.length,
+        maxTimes: endless ? undefined : levels.length,
         levels: levels.map(([levelName, levelDesc], i) => ({
             name: levelName,
             desc: levelDesc ?? '',
@@ -147,7 +149,8 @@ export const INITIATIVES: InitiativeDef[] = [
         'Next generation',
         'Replace the ageing phone with a successor: higher appeal and a fresh lifecycle. Half of the old stock is written off at launch.',
         1_200_000,
-        [['Generation 2'], ['Generation 3'], ['Generation 4']]
+        [['Generation 2'], ['Generation 3'], ['Generation 4']],
+        true
     ),
 
     // --- Operations: what it costs to make and run, and where you can operate cheaply ---

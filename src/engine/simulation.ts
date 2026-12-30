@@ -10,7 +10,8 @@ import { progressInitiatives, startInitiative } from './initiatives';
 import { setShifts, syncCapacity } from './factory';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
-import { updateScrutiny } from './scrutiny';
+import { boost, hireOfficer, openShortlists, setOfficerPay, updateOfficers } from './officers';
+import { updateCases, updateScrutiny } from './scrutiny';
 import { hire, layOff, openTeams, progressTraining, train, updateSupport } from './staff';
 import { launchIpo, payDividend, updateStock } from './stock';
 import type { CommandResult, Company, GameCommand, GameEvent, GameState, TickResult } from './types';
@@ -62,6 +63,13 @@ function makeCompany(
         skill: {},
         training: {},
         shortMonths: {},
+        cases: [],
+        genBehind: 0,
+        lastLocalCase: {},
+        refit: {},
+        officers: {},
+        candidates: {},
+        officerEvent: 0,
         scrutiny: { regulators: 0, lawsuits: 0, auditors: 0 },
         forecast: Math.round(RULES.startCapacity * 0.8),
         product: { generation: 1, baseAppeal: appeal, ageMonths: 6 },
@@ -98,7 +106,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
         companies.push(makeCompany(r.id, r.name, r.color, false, home, r.appeal));
     }
     const state: GameState = {
-        version: 25,
+        version: 30,
         seed: opts.seed,
         rng: opts.seed | 0,
         month: 0,
@@ -126,7 +134,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
                 month: 0,
                 kind: 'info',
                 title: 'Day one',
-                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that.`,
+                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that. Start by hiring the chief officers who will run your departments.`,
                 countryId: homeId
             }
         ],
@@ -142,6 +150,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
             pos.share = pos.demand / (state.demand[k.id] || 1);
         }
     }
+    openShortlists(state, companies[0]);
     return state;
 }
 
@@ -199,6 +208,10 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             return layOff(state, player, cmd.team, cmd.steps ?? 1, cmd.people);
         case 'train':
             return train(player, cmd.team);
+        case 'hireOfficer':
+            return hireOfficer(state, player, cmd.dept, cmd.index);
+        case 'setOfficerPay':
+            return setOfficerPay(player, cmd.dept, cmd.pay);
         case 'launchIpo':
             return launchIpo(state, player);
         case 'payDividend':
@@ -243,11 +256,19 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     // 3. Product ageing, organic market growth and expiring modifiers.
     state.modifiers = state.modifiers.filter((m) => m.until >= state.month);
     for (const c of state.companies) {
-        c.product.ageMonths += 1;
+        // How far each phone trails the newest one anyone else sells.
+        const newest = Math.max(
+            0,
+            ...state.companies.filter((o) => o !== c && !o.bankrupt).map((o) => o.product.generation)
+        );
+        c.genBehind = Math.max(0, newest - c.product.generation);
+        // A platform-minded CTO keeps the phone fresh for longer.
+        c.product.ageMonths += 1 - boost(c, 'platform');
         if (!c.bankrupt) growMarkets(c, c.isPlayer ? undefined : player);
     }
 
     // Regulators, law firms and auditors react to how big and exposed the player has become.
+    updateCases(state, player, events);
     updateScrutiny(state, player, events);
 
     // 4. Demand and allocation among competitors.
@@ -271,6 +292,8 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
 
     // 8. Events, KPIs and outcome.
     rollEvent(state, player, events);
+    // Chief officers: loyalty moves, and one of them may want to talk.
+    updateOfficers(state, player, events);
     // Teams too small for what they have built are warned, then start losing levels.
     updateSupport(state, player, events);
 

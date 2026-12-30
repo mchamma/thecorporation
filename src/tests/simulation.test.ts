@@ -1,3 +1,13 @@
+import {
+    boost,
+    counterChance,
+    loyaltyMood,
+    marketRate,
+    officerSalary,
+    signingFee,
+    updateOfficers
+} from '../engine/officers';
+import { awarenessRate } from '../engine/market';
 import { periodReport } from '../engine/periods';
 import { boardFactors, MOODS, moodIndex } from '../engine/board';
 import {
@@ -15,11 +25,19 @@ import { entryCompliance, isRegional, lvl, lvlAvg, lvlIn } from '../engine/track
 import { idleCash, ipoChecks } from '../engine/stock';
 import { describe, expect, it } from 'vitest';
 import { COUNTRIES } from '../data/countries';
-import { initiativeBlocker, initiativeCost, initiativeDuration, projectCrew } from '../engine/initiatives';
+import { actionPlan, initiativeBlocker, initiativeCost, initiativeDuration, projectCrew } from '../engine/initiatives';
 import { awarenessCeiling, demandFrom, marketingCost, reachPlateau } from '../engine/market';
 import { getPlayer, globalShare, objectives } from '../engine/scoring';
-import { fightOdds, resolveCase, scrutinyPressure } from '../engine/scrutiny';
-import { applyCommand, createGame, tick } from '../engine/simulation';
+import {
+    fightOdds,
+    localPressure,
+    resolveCase,
+    scrutinyPressure,
+    updateCases,
+    updateScrutiny
+} from '../engine/scrutiny';
+import { alerts } from '../engine/alerts';
+import { applyCommand, createGame as newCompany, tick } from '../engine/simulation';
 import ACTIONS from '../rules/actions.json';
 import { factoryWorkers, lineOutput, shiftWages, syncCapacity } from '../engine/factory';
 import { rivalShareOfSales } from '../engine/scoring';
@@ -34,6 +52,32 @@ import { botTurn, runBot } from './bot';
  * A company that is already up and running: known at home, teams of ten, two lines on two shifts.
  * Most rules are tested from here; the real start (nothing sold, small teams) has its own tests below.
  */
+/**
+ * Most tests are about something other than the chief officers, so their games start with all four
+ * seats filled by people who cost nothing and change nothing.
+ */
+function seated(s: GameState): GameState {
+    const p = getPlayer(s);
+    const traits = { growth: 'brand', product: 'design', operations: 'cost', governance: 'banker' } as const;
+    for (const dept of ['growth', 'product', 'operations', 'governance'] as const) {
+        p.officers[dept] = {
+            name: `Test ${dept}`,
+            trait: traits[dept],
+            tier: 1,
+            strength: 0,
+            rate: 0,
+            pay: 'above',
+            loyalty: 100,
+            since: 0,
+            onboarding: 0,
+            low: 0
+        };
+    }
+    p.candidates = {};
+    return s;
+}
+const createGame = (opts: Parameters<typeof newCompany>[0]) => seated(newCompany(opts));
+
 function established(s: GameState): GameState {
     const p = getPlayer(s);
     for (const key of Object.keys(p.staff)) p.staff[key] = 10;
@@ -367,12 +411,89 @@ describe('executive dashboard periods', () => {
     });
 });
 
+describe('a new phone generation', () => {
+    it('can always be followed by another', () => {
+        const s = createGame({ seed: 3, homeId: 'na' });
+        const p = getPlayer(s);
+        p.completed.nextgen = 7;
+        p.cash = 50_000_000;
+        p.funds.product = 50_000_000;
+        p.staff['product@hq'] = 40;
+        expect(initiativeBlocker(p, 'nextgen')).toBeNull();
+        p.completed.nextgen = 2;
+        const third = initiativeCost(p, 'nextgen');
+        p.completed.nextgen = 7;
+        expect(initiativeCost(p, 'nextgen')).toBe(third);
+        // Law firms stop counting after the third.
+        const at7 = scrutinyPressure(s, p, 'lawsuits');
+        p.completed.nextgen = 3;
+        expect(scrutinyPressure(s, p, 'lawsuits')).toBe(at7);
+    });
+
+    it('sets hardware tracks back a level, keeps Ecosystem, and re-fits at a discount', () => {
+        const s = createGame({ seed: 3, homeId: 'na' });
+        const p = getPlayer(s);
+        Object.assign(p.completed, { design: 2, performance: 1, ecosystem: 2 });
+        p.cash = 50_000_000;
+        p.funds.product = 50_000_000;
+        p.staff['product@hq'] = 40;
+        // What level 2 of Engineering costs the first time.
+        const first = structuredClone(p);
+        first.completed.design = 1;
+        const full = initiativeCost(first, 'design');
+        const fullMonths = actionPlan(first, 'design').months;
+        let t = applyCommand(s, { type: 'startInitiative', defId: 'nextgen' }).state;
+        for (let m = 0; m < 12 && getPlayer(t).product.generation === 1; m++) {
+            t = tick(t).state;
+            if (t.pending) t = applyCommand(t, { type: 'resolveDecision', option: 0 }).state;
+            if (t.warning) t = applyCommand(t, { type: 'dismissWarning' }).state;
+        }
+        const q = getPlayer(t);
+        expect(q.product.generation).toBe(2);
+        expect([lvl(q, 'design'), lvl(q, 'performance'), lvl(q, 'ecosystem')]).toEqual([1, 0, 2]);
+        expect(q.refit).toEqual({ design: 1, performance: 1 });
+        // Level 2 again, for the new phone: half the price and half the time.
+        expect(initiativeCost(q, 'design')).toBeCloseTo(full * RULES.newModel.refitCost);
+        expect(actionPlan(q, 'design').months).toBe(Math.ceil(fullMonths * RULES.newModel.refitTime));
+        expect(initiativeCost(q, 'ecosystem')).toBe(initiativeCost(p, 'ecosystem'));
+    });
+});
+
 describe('scrutiny cases', () => {
+    it('regulators bring cases region by region, where share is high and Compliance lags', () => {
+        const s = createGame({ seed: 9, homeId: 'na' });
+        const p = getPlayer(s);
+        p.markets.eu.present = true;
+        p.markets.na.share = 0.3;
+        p.markets.eu.share = 0.3;
+        p.markets.na.revenue = p.markets.eu.revenue = 4_000_000;
+        p.completed['compliance@na'] = 3;
+        // Full pressure in Europe, a quarter of it at home: below the line where cases start.
+        expect(localPressure(p, 'eu')).toBe(100);
+        expect(localPressure(p, 'na')).toBe(25);
+        expect(fightOdds(p, 'regulators', 'na')).toBeGreaterThan(fightOdds(p, 'regulators', 'eu'));
+        let filed = 0;
+        for (let m = 0; m < 60; m++) {
+            s.month++;
+            updateScrutiny(s, p, []);
+            p.scrutiny.lawsuits = p.scrutiny.auditors = 0;
+            if (!s.pending) continue;
+            expect(s.pending.source).toBe('regulators');
+            expect(s.pending.countryId).toBe('eu');
+            expect(s.pending.title).toMatch(/in Europe$/);
+            filed++;
+            s.pending = null;
+        }
+        // Never twice in the same region inside the gap.
+        expect(filed).toBeGreaterThan(0);
+        expect(filed).toBeLessThanOrEqual(Math.ceil(60 / RULES.scrutiny.regionCaseGap));
+    });
+
     it('settling pays the amount; contesting either costs nothing or costs more', () => {
         const state = createGame({ seed: 5, homeId: 'na' });
         const settle = structuredClone(state);
         const a = getPlayer(settle);
-        resolveCase(settle, a, 'lawsuits', 500_000, true);
+        resolveCase(a, 'lawsuits', 500_000, true);
         expect(getPlayer(state).cash - a.cash).toBe(500_000);
 
         const outcomes = new Set<number>();
@@ -381,7 +502,18 @@ describe('scrutiny cases', () => {
             const p = getPlayer(s);
             p.scrutiny.lawsuits = 50;
             const cash = p.cash;
-            resolveCase(s, p, 'lawsuits', 500_000, false);
+            // Contesting costs nothing yet: the case sits in court, on the watch list, until the ruling.
+            resolveCase(p, 'lawsuits', 500_000, false, 'Patent infringement lawsuit');
+            expect(p.cash).toBe(cash);
+            expect(alerts(s, p).map((x) => x.key)).toContain('case-lawsuits');
+            for (let m = 1; m < RULES.scrutiny.caseMonths; m++) updateCases(s, p, []);
+            expect(s.pending).toBeNull();
+            expect(alerts(s, p).find((x) => x.key === 'case-lawsuits')!.tone).toBe('bad');
+            // The ruling stops the game to say how it ended.
+            updateCases(s, p, []);
+            expect(s.pending!.id).toBe('verdict');
+            expect(s.pending!.title).toMatch(cash === p.cash ? /you won/ : /you lost/);
+            expect(p.cases).toHaveLength(0);
             outcomes.add(cash - p.cash);
             expect(p.scrutiny.lawsuits).toBe(cash === p.cash ? 40 : 60);
         }
@@ -853,5 +985,151 @@ describe('factories, shifts and productivity', () => {
         expect(factoryWorkers(p, 'na')).toBe(Math.ceil(20 * (1 - 2 * F.automationWorkersPerLevel)) * 3);
         p.skill['operations@na'] = 2;
         expect(lineOutput(p, 'na')).toBe(Math.round(before * (1 + 2 * F.automationOutputPerLevel + F.skillOutput[2])));
+    });
+});
+
+describe('chief officers', () => {
+    const start = () => {
+        let s = newCompany({ seed: 11, homeId: 'na' });
+        s = applyCommand(s, {
+            type: 'setBudgets',
+            shares: { growth: 0.3, product: 0.1, operations: 0.12, governance: 0.05 }
+        }).state;
+        return s;
+    };
+
+    it('a department is closed until its chief is hired from a shortlist of three', () => {
+        let s = start();
+        let p = getPlayer(s);
+        expect(p.officers).toEqual({});
+        for (const dept of ['growth', 'product', 'operations', 'governance'] as const) {
+            const list = p.candidates[dept]!;
+            expect(list.map((c) => c.tier)).toEqual([0, 1, 2]);
+            expect(new Set(list.map((c) => c.trait)).size).toBe(3);
+        }
+        expect(initiativeBlocker(p, 'online_ads', 'na')).toMatch(/No CMO: hire one to run Marketing/);
+        expect(applyCommand(s, { type: 'hire', team: 'growth@na' }).error).toMatch(/No CMO/);
+        // Settings are decisions, not projects: they stay open.
+        expect(applyCommand(s, { type: 'setShifts', countryId: 'na', shifts: 2 }).ok).toBe(true);
+
+        const pick = p.candidates.growth![2];
+        const fee = signingFee(p, pick);
+        const fund = p.funds.growth;
+        s = applyCommand(s, { type: 'hireOfficer', dept: 'growth', index: 2 }).state;
+        p = getPlayer(s);
+        expect(p.officers.growth).toMatchObject({ name: pick.name, trait: pick.trait, pay: 'market', onboarding: 0 });
+        expect(fund - p.funds.growth).toBe(fee);
+        expect(p.candidates.growth).toBeUndefined();
+        expect(applyCommand(s, { type: 'hireOfficer', dept: 'growth', index: 0 }).ok).toBe(false);
+        expect(applyCommand(s, { type: 'hire', team: 'growth@na' }).ok).toBe(true);
+        expect(initiativeBlocker(p, 'online_ads', 'na')).toMatch(/Nobody on this team yet/);
+        // The salary is part of the department's payroll.
+        expect(payroll(p, 'growth')).toBe(officerSalary(p, 'growth'));
+        expect(officerSalary(p, 'growth')).toBeGreaterThan(RULES.officers.basePayPerMonth);
+    });
+
+    it('a trait changes how the department performs, once the officer has settled in', () => {
+        const s = createGame({ seed: 11, homeId: 'na' });
+        const p = getPlayer(s);
+        const plain = awarenessRate(p, 'na');
+        Object.assign(p.officers.growth!, { trait: 'brand', strength: 0.1 });
+        expect(boost(p, 'brand')).toBe(0.1);
+        expect(awarenessRate(p, 'na')).toBeCloseTo(plain * 1.1);
+        p.officers.growth!.onboarding = 2;
+        expect(boost(p, 'brand')).toBe(0);
+        // Rivals have no officers.
+        expect(boost(s.companies[1], 'brand')).toBe(0);
+    });
+
+    it('pay follows the size of the company, and loyalty follows pay and results', () => {
+        let s = createGame({ seed: 11, homeId: 'na' });
+        let p = getPlayer(s);
+        p.officers.growth!.rate = 1;
+        p.officers.growth!.pay = 'market';
+        p.officers.growth!.loyalty = 60;
+        const small = officerSalary(p, 'growth');
+        p.last.revenue = RULES.officers.payDoublesAtAnnualRevenue / 12;
+        expect(marketRate(p)).toBeCloseTo(2 * RULES.officers.basePayPerMonth);
+        expect(officerSalary(p, 'growth')).toBe(2 * small);
+        // A pay cut is felt at once.
+        s = applyCommand(s, { type: 'setOfficerPay', dept: 'growth', pay: 'below' }).state;
+        p = getPlayer(s);
+        expect(p.officers.growth!.loyalty).toBe(60 + RULES.officers.loyalty.payCut);
+        expect(officerSalary(p, 'growth')).toBe(Math.round((2 * small * 0.8) / 500) * 500);
+        // Lay-offs in the department unsettle its chief.
+        p.staff['growth@na'] = 10;
+        s = applyCommand(s, { type: 'layOff', team: 'growth@na' }).state;
+        expect(getPlayer(s).officers.growth!.loyalty).toBe(50 + RULES.officers.loyalty.layoff);
+        expect(loyaltyMood(80).name).toBe('Committed');
+        expect(loyaltyMood(20).name).toBe('Looking around');
+    });
+
+    it('a restless officer gets an outside offer; letting them go hands a rival a boost', () => {
+        const E = RULES.officers.events;
+        let s = createGame({ seed: 3, homeId: 'na' });
+        let p = getPlayer(s);
+        s.month = 24;
+        Object.assign(p.officers.operations!, { rate: 1, pay: 'market', loyalty: 20 });
+        const events: never[] = [];
+        for (let n = 0; n < 200 && !s.pending; n++) updateOfficers(s, p, events);
+        expect(s.pending).toMatchObject({ id: 'officer_offer', dept: 'operations' });
+        expect(s.pending!.options).toHaveLength(3);
+        expect(counterChance(20)).toBeCloseTo(20 / 60);
+        // No second officer event for a year.
+        const waiting = structuredClone(s);
+        waiting.pending = null;
+        for (let n = 0; n < 50; n++) updateOfficers(waiting, getPlayer(waiting), []);
+        expect(waiting.pending).toBeNull();
+
+        // Matching the offer keeps them, on higher pay.
+        const kept = applyCommand(s, { type: 'resolveDecision', option: 0 }).state;
+        expect(getPlayer(kept).officers.operations).toMatchObject({ pay: 'above' });
+        expect(getPlayer(kept).officers.operations!.loyalty).toBeGreaterThanOrEqual(20 + E.matchLoyalty - 5);
+
+        // Letting them go empties the seat, opens a new shortlist and helps a rival for a while.
+        const sentiment = s.board.sentiment;
+        s = applyCommand(s, { type: 'resolveDecision', option: 2 }).state;
+        p = getPlayer(s);
+        expect(p.officers.operations).toBeUndefined();
+        expect(p.candidates.operations).toHaveLength(3);
+        expect(s.board.sentiment).toBe(sentiment - RULES.officers.departure.boardPenalty);
+        expect(s.companies.filter((c) => c.poached?.dept === 'operations')).toHaveLength(1);
+        expect(initiativeBlocker(p, 'factory', 'na')).toMatch(/No COO/);
+        // A replacement needs time to settle in.
+        p.funds.operations = 1_000_000;
+        s = applyCommand(s, { type: 'hireOfficer', dept: 'operations', index: 1 }).state;
+        expect(getPlayer(s).officers.operations!.onboarding).toBe(RULES.officers.onboardingMonths);
+    });
+
+    it('after a good run an officer asks for a raise: agree, pay a bonus, or refuse', () => {
+        const E = RULES.officers.events;
+        const s = createGame({ seed: 5, homeId: 'na' });
+        const p = getPlayer(s);
+        s.month = 30;
+        p.profitStreak = 12;
+        p.last.profit = 100_000;
+        for (const d of ['growth', 'product', 'operations', 'governance'] as const)
+            Object.assign(p.officers[d]!, { rate: 1, pay: 'market', loyalty: 60 });
+        for (let n = 0; n < 200 && !s.pending; n++) {
+            updateOfficers(s, p, []);
+            for (const d of ['growth', 'product', 'operations', 'governance'] as const) p.officers[d]!.loyalty = 60;
+        }
+        expect(s.pending).toMatchObject({ id: 'officer_raise' });
+        const dept = s.pending!.dept!;
+        const agreed = getPlayer(applyCommand(s, { type: 'resolveDecision', option: 0 }).state);
+        expect(agreed.officers[dept]).toMatchObject({ pay: 'above', loyalty: 60 + E.raiseLoyalty });
+        const bonus = getPlayer(applyCommand(s, { type: 'resolveDecision', option: 1 }).state);
+        expect(p.cash - bonus.cash).toBe(officerSalary(p, dept) * E.bonusMonths);
+        expect(bonus.officers[dept]).toMatchObject({ pay: 'market', loyalty: 60 + E.bonusLoyalty });
+        const refused = getPlayer(applyCommand(s, { type: 'resolveDecision', option: 2 }).state);
+        expect(refused.officers[dept]!.loyalty).toBe(60 + E.refuseLoyalty);
+    });
+
+    it('an officer left at rock bottom resigns', () => {
+        let s = createGame({ seed: 5, homeId: 'na' });
+        Object.assign(getPlayer(s).officers.product!, { rate: 1, pay: 'below', loyalty: 0 });
+        for (let m = 0; m < RULES.officers.events.resignMonths; m++) s = tick(s).state;
+        expect(getPlayer(s).officers.product).toBeUndefined();
+        expect(s.log.some((e) => e.title === 'Your CTO has left')).toBe(true);
     });
 });

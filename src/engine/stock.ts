@@ -1,4 +1,5 @@
 import { RULES } from '../industries/consumer-electronics';
+import { boost } from './officers';
 import { presentMarkets } from './market';
 import { nextRandom } from './random';
 import { lvl, scrutinyBand } from './tracks';
@@ -48,7 +49,9 @@ export function companyValue(state: GameState, p: Company): number {
 
 /** The price the stock is drifting toward. */
 export function fairPrice(state: GameState, p: Company): number {
-    return state.history.length ? companyValue(state, p) / state.stock.shares : state.stock.price;
+    if (!state.history.length) return state.stock.price;
+    // Investors pay a little more for a company whose CFO they trust.
+    return (companyValue(state, p) / state.stock.shares) * (1 + boost(p, 'investor') / 2);
 }
 
 /** Cash the board thinks is sitting idle: anything beyond a few months of revenue (or a floor). */

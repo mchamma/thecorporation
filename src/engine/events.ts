@@ -1,6 +1,7 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { RULES } from '../industries/consumer-electronics';
 import { presentMarkets } from './market';
+import { resolveOfficerDecision } from './officers';
 import { nextRandom, pick } from './random';
 import { resolveCase } from './scrutiny';
 import { lvl } from './tracks';
@@ -205,6 +206,11 @@ export function rollEvent(state: GameState, player: Company, events: GameEvent[]
 export function resolveDecision(state: GameState, player: Company, option: number): string | null {
     const d = state.pending;
     if (!d) return 'Nothing to decide';
+    if (d.id === 'verdict') {
+        // Already in the news: the pop-up only made sure it was seen.
+        state.pending = null;
+        return null;
+    }
     const accept = option === 0;
     let title = d.title;
     let text = '';
@@ -219,9 +225,11 @@ export function resolveDecision(state: GameState, player: Company, option: numbe
             for (const id of presentMarkets(player)) player.markets[id].awareness *= 0.9;
             text = 'You denied the problem. The story keeps circulating.';
         }
+    } else if (d.id === 'officer_raise' || d.id === 'officer_offer') {
+        text = resolveOfficerDecision(state, player, d, option);
     } else if (d.id === 'scrutiny' && d.source) {
         // The last option settles; the first contests.
-        text = resolveCase(state, player, d.source, d.amount, !accept);
+        text = resolveCase(player, d.source, d.amount, !accept, d.title, d.countryId);
     } else if (d.id === 'retailer' && d.countryId) {
         const pos = player.markets[d.countryId];
         if (accept) {
