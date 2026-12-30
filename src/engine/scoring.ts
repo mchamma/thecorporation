@@ -42,6 +42,41 @@ export function objectives(state: GameState): Objectives {
     };
 }
 
+const E = RULES.end;
+
+/** Rivals' share of the phones sold by all companies last month. */
+export function rivalShareOfSales(state: GameState): number {
+    const all = state.companies.reduce((sum, c) => sum + c.last.unitsSold, 0);
+    return all > 0 ? 1 - getPlayer(state).last.unitsSold / all : 0;
+}
+
+export type ShareTone = 'neutral' | 'good' | 'warn' | 'bad';
+
+/**
+ * How the player stands against the two rivals, for colouring the global share: neutral while it is
+ * too early to judge, green with at least a fair third of the three companies' sales, yellow when
+ * behind, red once rivals are close to the share that loses the game and that rule is in force or a year away.
+ */
+export function shareStanding(state: GameState): { tone: ShareTone; label: string; rivals: number } {
+    const E = RULES.end;
+    const rivals = rivalShareOfSales(state);
+    const sold = state.companies.reduce((sum, c) => sum + c.last.unitsSold, 0);
+    if (sold <= 0 || state.month < RULES.board.graceMonths)
+        return { tone: 'neutral', label: 'Too early to judge', rivals };
+    // Red comes before the losing level, and before the rule starts to count, while there is still time to act.
+    if (rivals >= E.rivalShareWarning) {
+        if (state.month < E.rivalShareFromMonth - E.rivalShareWarningLeadMonths)
+            return { tone: 'warn', label: 'Far behind', rivals };
+        return {
+            tone: 'bad',
+            label: rivals >= E.rivalShareOfSales ? 'Being squeezed out' : 'Close to being squeezed out',
+            rivals
+        };
+    }
+    if (rivals > 2 / 3) return { tone: 'warn', label: 'Behind your rivals', rivals };
+    return { tone: 'good', label: 'Holding your own', rivals };
+}
+
 export function evaluateOutcome(state: GameState): void {
     const p = getPlayer(state);
     if (p.bankrupt) {
@@ -50,9 +85,19 @@ export function evaluateOutcome(state: GameState): void {
     } else if (state.stock.public && state.stock.above >= RULES.stock.holdMonths) {
         state.status = 'won';
         state.endReason = `Your shares have held above $${RULES.stock.target} after ${Math.floor(state.month / 12)} years and ${state.month % 12} months.`;
-    } else if (state.month >= RULES.totalMonths) {
+    } else if (state.stock.floor >= E.sharePriceFloorMonths) {
         state.status = 'lost';
-        state.endReason = `Ten years have passed and the board has lost patience. The share price never held at $${RULES.stock.target}.`;
+        state.endReason = `Your shares have been worthless for ${E.sharePriceFloorMonths} months. The investors have wound the company up.`;
+    } else {
+        // Rivals squeezing you out: counted only once every company has had time to get going.
+        const all = state.companies.reduce((sum, c) => sum + c.last.unitsSold, 0);
+        const mine = all > 0 ? p.last.unitsSold / all : 1;
+        const squeezed = state.month >= E.rivalShareFromMonth && 1 - mine >= E.rivalShareOfSales;
+        state.squeezed = squeezed ? state.squeezed + 1 : 0;
+        if (state.squeezed >= E.rivalShareMonths) {
+            state.status = 'lost';
+            state.endReason = `Rivals have taken more than ${Math.round(E.rivalShareOfSales * 100)}% of all phones sold. There is no room left for you in the market.`;
+        }
     }
 }
 
@@ -61,6 +106,7 @@ export function finalScore(state: GameState): number {
     const o = objectives(state);
     const base =
         Math.round(o.price * 100) + Math.round(o.share * 10000) + o.markets * 100 + Math.round((p.cash - p.debt) / 1e6);
-    const speed = state.status === 'won' ? (RULES.totalMonths - state.month) * 50 + 2000 : 0;
+    // Winning is worth a bonus, larger the sooner it comes.
+    const speed = state.status === 'won' ? Math.max(0, RULES.totalMonths - state.month) * 50 + 2000 : 0;
     return Math.max(0, base + speed);
 }

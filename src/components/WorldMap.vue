@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
-import { effectiveAwareness, isPrimed, marketPhase, PHASES } from '../engine/market';
+import { effectiveAwareness, isPrimed, marketPhase } from '../engine/market';
 import { WorldMapRenderer, type CountryLabel } from '../rendering/worldMap';
-import { useGameStore, type MapMode } from '../stores/game';
+import { MAP_MODES, useGameStore } from '../stores/game';
 import { money, pct } from '../utils/format';
 
 const game = useGameStore();
@@ -14,18 +14,11 @@ let renderer: WorldMapRenderer | null = null;
 const AVAILABLE = 0x3a4656;
 /** Not entered, but you already sell next door: cheaper to open, starts better known. */
 const PRIMED = 0x566577;
-const PHASE_COLORS = [0x1757ac, 0x338ced, 0x84b9f3, 0xcce3fd];
 const SEQUENTIAL = [0x0e3d7e, 0x1b64be, 0x338ced, 0x84b9f3, 0xcce3fd];
 const LOSS = [0x383838, 0x8a4a4a, 0xeb6263];
 const GAIN = [0x383838, 0x2f5f96, 0x338ced];
 
-const MODES: { id: MapMode; name: string }[] = [
-    { id: 'share', name: 'Share' },
-    { id: 'awareness', name: 'Awareness' },
-    { id: 'profit', name: 'Profit' },
-    { id: 'competition', name: 'Rivals' },
-    { id: 'phase', name: 'Phase' }
-];
+const MODES = MAP_MODES;
 
 function mix(a: number, b: number, t: number): number {
     const ch = (shift: number) =>
@@ -58,6 +51,28 @@ function leader(countryId: string) {
     return best;
 }
 
+/**
+ * Supply against demand in a region, as a share of demand: below zero the region is short
+ * (buyers turned away), above zero it has capacity to spare. The home region's exports count
+ * against it; what a region is shipped counts for it.
+ */
+function supplyBalance(id: string): number {
+    const p = game.player!;
+    const pos = p.markets[id];
+    const demand = Math.floor(pos.demand);
+    if (!demand) return 0;
+    const shippedOut =
+        id === p.homeId ? COUNTRIES.reduce((sum, c) => sum + (c.id === id ? 0 : p.markets[c.id].shipped), 0) : 0;
+    const supply = pos.capacity + pos.shipped - shippedOut;
+    return Math.max(-1, Math.min(1, (supply - demand) / demand));
+}
+function supplyText(id: string): string {
+    const b = supplyBalance(id);
+    if (b <= -0.03) return `short ${pct(-b)}`;
+    if (b >= 0.03) return `spare ${pct(b)}`;
+    return 'balanced';
+}
+
 function valueText(id: string): string {
     const p = game.player!;
     const pos = p.markets[id];
@@ -72,8 +87,8 @@ function valueText(id: string): string {
             const top = leader(id);
             return top ? pct(top.markets[id].share) : '';
         }
-        case 'phase':
-            return pos.present ? marketPhase(p, id) : '';
+        case 'supply':
+            return pos.present ? supplyText(id) : '';
     }
 }
 
@@ -92,8 +107,10 @@ function update() {
         } else if (pos.present) {
             if (game.mapMode === 'share') color = ramp(SEQUENTIAL, pos.share / 0.5);
             else if (game.mapMode === 'awareness') color = ramp(SEQUENTIAL, effectiveAwareness(p, c.id));
-            else if (game.mapMode === 'phase') color = PHASE_COLORS[PHASES.indexOf(marketPhase(p, c.id))];
-            else color = ramp(pos.profit < 0 ? LOSS : GAIN, Math.abs(pos.profit) / profitScale.value);
+            else if (game.mapMode === 'supply') {
+                const b = supplyBalance(c.id);
+                color = ramp(b < 0 ? LOSS : GAIN, Math.abs(b));
+            } else color = ramp(pos.profit < 0 ? LOSS : GAIN, Math.abs(pos.profit) / profitScale.value);
         }
         colors[c.id] = color;
         const star = c.id === p.homeId ? '★ ' : '';
@@ -123,6 +140,8 @@ const tipText = computed(() => {
         return isPrimed(p, def.id)
             ? `${def.name} — not entered. You sell nearby, so entry is cheaper and you start better known.`
             : `${def.name} — not entered`;
+    if (game.mapMode === 'supply')
+        return `${def.name} — ${supplyText(def.id)}: ${Math.floor(pos.demand).toLocaleString('en-US')} wanted, ${pos.produced.toLocaleString('en-US')} made here, ${pos.shipped.toLocaleString('en-US')} shipped in, ${pos.units.toLocaleString('en-US')} sold`;
     return `${def.name} — ${marketPhase(p, def.id)}: share ${pct(pos.share)}, awareness ${pct(effectiveAwareness(p, def.id))}, profit ${money(pos.profit)}/mo`;
 });
 
@@ -192,10 +211,15 @@ watch(
                     ></span>
                     <span>Profit</span>
                 </template>
-                <template v-else-if="game.mapMode === 'phase'">
-                    <span v-for="(ph, i) in PHASES" :key="ph" class="key">
-                        <i :style="{ background: hex(PHASE_COLORS[i]) }"></i>{{ ph }}
-                    </span>
+                <template v-else-if="game.mapMode === 'supply'">
+                    <span>Short</span>
+                    <span
+                        class="bar"
+                        :style="{
+                            background: `linear-gradient(90deg, ${hex(LOSS[2])}, ${hex(LOSS[0])}, ${hex(GAIN[2])})`
+                        }"
+                    ></span>
+                    <span>Spare</span>
                 </template>
                 <template v-else>
                     <span v-for="c in game.state!.companies" :key="c.id" class="key">

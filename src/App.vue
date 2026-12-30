@@ -6,13 +6,14 @@ import DepartmentPanel from './components/DepartmentPanel.vue';
 import EventDialog from './components/EventDialog.vue';
 import FinancePanel from './components/FinancePanel.vue';
 import GameHud from './components/GameHud.vue';
+import ShareDialog from './components/ShareDialog.vue';
 import WarningDialog from './components/WarningDialog.vue';
 import WorldMap from './components/WorldMap.vue';
 import { COUNTRY_BY_ID } from './data/countries';
 import { DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
 import { HOME_OPTIONS, RULES } from './industries/consumer-electronics';
 import { timesCompleted } from './engine/initiatives';
-import { projectEta } from './engine/staff';
+import { projectEta, skillOf, SKILLS, teamDept, teamRegion, TOP_SKILL } from './engine/staff';
 import { useGameStore } from './stores/game';
 import { dateLabel } from './utils/format';
 
@@ -28,8 +29,25 @@ const active = computed(() => game.player?.active ?? []);
 /** Months left on a project at its team's current size and workload. */
 function eta(a: (typeof active.value)[number]): string {
     const months = game.player ? projectEta(game.player, a) : 0;
-    return Number.isFinite(months) ? `${months} mo` : 'no team';
+    return Number.isFinite(months) ? `${months} mo` : 'stalled';
 }
+/** Teams being trained up a skill, shown alongside the projects. */
+const trainings = computed(() => {
+    const p = game.player;
+    if (!p) return [];
+    return Object.entries(p.training).map(([key, left]) => {
+        const next = SKILLS[Math.min(TOP_SKILL, skillOf(p, key) + 1)];
+        const dept = DEPTS.find((d) => d.id === teamDept(key))!;
+        return {
+            key,
+            name: `${dept.name} training`,
+            code: COUNTRY_BY_ID[teamRegion(key)]?.code ?? '',
+            to: next.name,
+            left,
+            done: 1 - left / Math.max(1, next.trainingMonths)
+        };
+    });
+});
 const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
 /** Name of a running project; tracks show the level being built. */
 function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: string }): string {
@@ -70,7 +88,12 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                     <b>{{ RULES.stock.holdMonths }}</b> months
                 </li>
                 <li>
-                    All within <b>{{ RULES.totalMonths / 12 }}</b> years — and never run out of cash
+                    There is no deadline, but you start with nothing sold and ${{ (RULES.startCash / 1e6).toFixed(0) }}M
+                    in the bank
+                </li>
+                <li>
+                    You lose if you run out of cash, your shares become worthless, or rivals take
+                    {{ Math.round(RULES.end.rivalShareOfSales * 100) }}% of all phones sold
                 </li>
             </ul>
             <label>
@@ -100,7 +123,7 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
         <WorldMap />
         <GameHud />
 
-        <nav class="depts" aria-label="Departments">
+        <nav class="depts" :class="{ over: !!dept }" aria-label="Departments">
             <button
                 v-for="d in menuDepts"
                 :key="d.id"
@@ -113,7 +136,7 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
             </button>
         </nav>
 
-        <section v-if="active.length" class="feed" aria-label="Projects in progress">
+        <section v-if="active.length || trainings.length" class="feed" aria-label="Projects in progress">
             <div class="projects">
                 <div v-for="a in active" :key="a.uid" class="proj">
                     <span class="grow">
@@ -122,6 +145,14 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                     </span>
                     <span class="muted">{{ eta(a) }}</span>
                     <span class="progress"><i :style="{ width: (1 - a.work / a.total) * 100 + '%' }"></i></span>
+                </div>
+                <div v-for="t in trainings" :key="t.key" class="proj" :title="`Training to ${t.to}`">
+                    <span class="grow">
+                        🎓 {{ t.name }}
+                        <template v-if="t.code"> · {{ t.code }}</template>
+                    </span>
+                    <span class="muted">{{ t.left }} mo</span>
+                    <span class="progress"><i :style="{ width: t.done * 100 + '%' }"></i></span>
                 </div>
             </div>
         </section>
@@ -132,6 +163,7 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
         <EventDialog />
         <WarningDialog />
         <FinancePanel v-if="game.panel === 'report'" />
+        <ShareDialog v-if="game.panel === 'share'" />
 
         <div v-if="game.panel === 'news'" class="modal-back" @click.self="game.panel = null">
             <div class="modal" role="dialog" aria-label="News">

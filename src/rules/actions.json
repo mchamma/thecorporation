@@ -1,94 +1,336 @@
 {
     "online_ads": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "mass_media": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "word_of_mouth": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "retail": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "distributors": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "direct_store": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "design": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "performance": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "ecosystem": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "nextgen": [
-        { "skill": "Entry Level", "people": 10, "months": 6 },
-        { "skill": "Entry Level", "people": 10, "months": 6 },
-        { "skill": "Entry Level", "people": 10, "months": 6 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 6
+        },
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 6
+        },
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 6
+        }
     ],
     "cost_engineering": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "emerging_ops": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "hubs": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "automation": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "supply": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "compliance": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "legal": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
     "audit": [
-        { "skill": "Entry Level", "people": 10, "months": 2 },
-        { "skill": "Seasoned", "people": 10, "months": 3 },
-        { "skill": "Veteran", "people": 10, "months": 4 }
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
     ],
-    "capacity": [{ "skill": "Entry Level", "people": 10, "months": 5 }],
-    "entry": [{ "skill": "Entry Level", "people": 10, "months": 5 }]
+    "capacity": [
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 5
+        }
+    ],
+    "entry": [
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 5
+        }
+    ],
+    "factory": [
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 6
+        }
+    ],
+    "line": [
+        {
+            "skill": "Entry Level",
+            "people": 10,
+            "months": 3
+        }
+    ]
 }

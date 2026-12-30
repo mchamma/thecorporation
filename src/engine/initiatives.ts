@@ -1,6 +1,18 @@
 import { COUNTRY_BY_ID } from '../data/countries';
-import { crewOn, openTeams, skillName, skillOf, teamFor, teamProjects, teamSize } from './staff';
-import { INITIATIVE_BY_ID } from '../data/initiatives';
+import { factoryCost, lineCost, lineSlots, syncCapacity } from './factory';
+import {
+    crewFor,
+    crewOn,
+    openTeams,
+    sizeScale,
+    skillName,
+    skillOf,
+    teamFor,
+    teamProjects,
+    teamRegion,
+    teamSize
+} from './staff';
+import { DEPTS, INITIATIVE_BY_ID } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
 import { isPrimed, marketPrice, regionalAwareness } from './market';
@@ -9,6 +21,7 @@ import { getPlayer } from './scoring';
 import {
     expansionFactor,
     hasCombo,
+    entryCompliance,
     isRegionalTrack,
     isRegulated,
     isWealthy,
@@ -41,7 +54,10 @@ export function capacityAddition(company: Company, countryId?: string): number {
 export function initiativeCost(company: Company, defId: InitiativeEffect, countryId?: string): number {
     const def = INITIATIVE_BY_ID[defId];
     let cost: number;
-    if (def.id === 'capacity') {
+    if (def.id === 'factory' || def.id === 'line') {
+        const r = countryId ?? company.homeId;
+        cost = def.id === 'factory' ? factoryCost(company, r) : lineCost(company, r);
+    } else if (def.id === 'capacity') {
         cost =
             capacityAddition(company, countryId) *
             CAPACITY_UNIT_COST *
@@ -59,7 +75,7 @@ export function initiativeCost(company: Company, defId: InitiativeEffect, countr
     if (def.id === 'entry') {
         // Regional spillover: opening next door to a market you already sell in is cheaper.
         if (countryId && isPrimed(company, countryId)) cost *= 1 - RULES.spilloverDiscount;
-        if (lvl(company, 'compliance') >= 1) cost *= 1 - T.complianceEntryDiscount;
+        if (entryCompliance(company) >= 1) cost *= 1 - T.complianceEntryDiscount;
     }
     if (def.id === 'capacity' && hasCombo(company, 'lean', company.isPlayer ? countryId : undefined))
         cost *= 1 - T.leanDiscount;
@@ -77,20 +93,33 @@ export function actionPlan(
         const next = def.levels[Math.min(timesCompleted(company, defId, countryId), def.levels.length - 1)];
         return { skill: next.skill, people: next.people, months: next.duration };
     }
-    const faster = def.id === 'entry' && lvl(company, 'compliance') >= 3;
+    const faster = def.id === 'entry' && entryCompliance(company) >= 3;
     return { skill: def.skill, people: def.people, months: faster ? Math.max(1, def.duration - 1) : def.duration };
 }
 
 /**
- * Months the next step would take this company if started now: the work (people × months) divided by
- * the people the team could put on it alongside what it already runs.
+ * People the next step needs to finish in its planned time. For the player a track level (or the next
+ * phone) is a bigger job the more the region sells; construction and market entry are not.
+ */
+export function projectCrew(company: Company, defId: InitiativeEffect, countryId?: string): number {
+    const def = INITIATIVE_BY_ID[defId];
+    const plan = actionPlan(company, defId, countryId);
+    if (!company.isPlayer || !def.levels) return plan.people;
+    return Math.ceil(plan.people * sizeScale(company, teamFor(company, defId, countryId)) - 1e-9);
+}
+
+/**
+ * Months the next step would take this company if started now: the work (crew × months) divided by
+ * the people the team could put on it alongside what it already runs. Infinity with nobody on the team.
  */
 export function initiativeDuration(company: Company, defId: InitiativeEffect, countryId?: string): number {
     const plan = actionPlan(company, defId, countryId);
     if (!company.isPlayer) return plan.months;
+    if (isCapex(defId)) return plan.months;
     const team = teamFor(company, defId, countryId);
-    const crew = crewOn(company, team, plan.people, teamProjects(company, team).length + 1);
-    return crew > 0 ? Math.max(1, Math.ceil((plan.months * plan.people) / crew - 1e-9)) : plan.months;
+    const full = projectCrew(company, defId, countryId);
+    const crew = crewOn(company, team, full, teamProjects(company, team).length + 1);
+    return crew > 0 ? Math.max(1, Math.ceil((plan.months * full) / crew - 1e-9)) : Infinity;
 }
 
 /** Returns null when the initiative can start, otherwise the reason it cannot. */
@@ -102,10 +131,10 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         const present = company.markets[countryId].present;
         if (def.id === 'entry' && present) return 'Already operating here';
         if (def.id !== 'entry' && !present) return 'Enter this market first';
-        if (def.id === 'entry' && isRegulated(countryId) && lvl(company, 'compliance') < 2)
-            return 'Regulated market: needs Compliance level 2';
-        if (def.id === 'entry' && lvl(company, 'compliance') < 1)
-            return 'Needs Compliance level 1 before expanding abroad';
+        if (def.id === 'entry' && isRegulated(countryId) && entryCompliance(company) < 2)
+            return `Regulated market: needs Compliance level 2${company.isPlayer ? ' in your home region' : ''}`;
+        if (def.id === 'entry' && entryCompliance(company) < 1)
+            return `Needs Compliance level 1${company.isPlayer ? ' in your home region' : ''} before expanding abroad`;
         if (def.id === 'entry' && scrutinyBand(company, 'regulators') >= 2)
             return 'Regulators have frozen new market entries (scrutiny 60+)';
     }
@@ -115,6 +144,16 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         if (!company.markets[countryId].present) return 'Enter this market first';
         if (def.id === 'emerging_ops' && isWealthy(COUNTRY_BY_ID[countryId])) return 'Only for emerging regions';
     }
+    // The player builds factories and lines; only rivals still buy capacity as a lump.
+    if (company.isPlayer && def.id === 'capacity') return 'Build factories and lines instead';
+    if (def.id === 'factory' || def.id === 'line') {
+        if (!company.isPlayer) return 'Not available';
+        const m = company.markets[countryId!];
+        const coming = company.active.filter((a) => a.defId === 'line' && a.countryId === countryId).length;
+        if (def.id === 'line' && !m.factories) return 'Build a factory here first';
+        if (def.id === 'line' && m.lines + coming >= lineSlots(company, countryId!))
+            return 'Every factory here is full: build another';
+    }
     const where = def.scope === 'country' || regional ? countryId : undefined;
     if (company.active.some((a) => a.defId === defId && a.countryId === where)) return 'Already in progress';
     const done = timesCompleted(company, defId, countryId);
@@ -122,24 +161,40 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
     for (const req of def.requires ?? []) {
         if (timesCompleted(company, req, countryId) < 1) return `Requires ${INITIATIVE_BY_ID[req].name}`;
     }
-    // The team must be skilled enough for the level and big enough for the crew, and can only split itself so many ways.
+    // The team must be skilled enough for the level, and can only split itself so many ways. Its size
+    // decides how long the work takes, not whether it can start.
     if (company.isPlayer) {
         const team = teamFor(company, defId, where);
-        const { skill, people: need } = actionPlan(company, defId, countryId);
+        const { skill } = actionPlan(company, defId, countryId);
         if (skillOf(company, team) < skill)
             return `Needs a ${skillName(skill)} team (this one is ${skillName(skillOf(company, team))})`;
-        if (teamSize(company, team) < need) return `Needs a team of ${need} (this one has ${teamSize(company, team)})`;
-        if (teamProjects(company, team).length >= RULES.staff.maxParallel)
+        // A project needs somebody to do it. Construction is contracted out, so it does not.
+        if (!isCapex(defId) && teamSize(company, team) <= 0) {
+            const region = COUNTRY_BY_ID[teamRegion(team)]?.name;
+            const name = DEPTS.find((d) => d.id === def.dept)!.name;
+            return `${NOBODY}: hire into ${region ? `${region} ` : ''}${name} first`;
+        }
+        if (!isCapex(defId) && teamProjects(company, team).length >= RULES.staff.maxParallel)
             return `This team is already running ${RULES.staff.maxParallel} projects`;
     }
     const cost = initiativeCost(company, defId, countryId);
-    // The player's departments can only commit what is in their fund.
-    if (company.isPlayer && cost > budgetLeft(company, def.dept)) {
+    // The player's departments can only commit what is in their fund. Capital expenditure is the
+    // exception: plants are paid for from cash or a loan, not from an operating budget.
+    if (company.isPlayer && !isCapex(defId) && cost > budgetLeft(company, def.dept)) {
         const left = Math.round(budgetLeft(company, def.dept) / 1000);
-        return `Over budget: ${def.dept} has $${left.toLocaleString('en-US')}k available`;
+        const name = DEPTS.find((d) => d.id === def.dept)!.name;
+        return `Over budget: ${name} has $${left.toLocaleString('en-US')}k available`;
     }
     if (company.cash < cost) return 'Not enough cash';
     return null;
+}
+
+/** How a blocker starts when the only thing missing is people on the team. */
+export const NOBODY = 'Nobody on this team yet';
+
+/** Capital expenditure: factories and production lines. Financed from cash or debt, outside the department funds. */
+export function isCapex(defId: InitiativeEffect): boolean {
+    return defId === 'factory' || defId === 'line';
 }
 
 export function startInitiative(
@@ -164,15 +219,16 @@ export function startInitiative(
     }
     company.cash -= cost;
     company.monthSpend += cost;
-    spendFrom(company, def.dept, cost);
-    const work = months * plan.people;
+    if (!isCapex(defId)) spendFrom(company, def.dept, cost);
+    const people = projectCrew(company, defId, countryId);
+    const work = months * people;
     company.active.push({
         uid: state.nextUid++,
         defId,
         countryId: def.scope === 'country' || (company.isPlayer && isRegionalTrack(def)) ? countryId : undefined,
         work,
         total: work,
-        people: plan.people,
+        people,
         cost
     });
     return null;
@@ -233,6 +289,16 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
                 text = `Capacity is now ${company.capacity.toLocaleString('en-US')} units a month.`;
             }
             break;
+        case 'factory':
+            pos!.factories += 1;
+            pos!.lines += RULES.supply.factory.includedLines;
+            pos!.shifts = Math.max(1, pos!.shifts);
+            text = `${where} now has ${pos!.factories} ${pos!.factories === 1 ? 'factory' : 'factories'} and ${pos!.lines} lines.`;
+            break;
+        case 'line':
+            pos!.lines += 1;
+            text = `${where} now runs ${pos!.lines} production lines.`;
+            break;
         case 'supply':
             company.supplyResilience += 1;
             break;
@@ -242,6 +308,7 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
             break;
     }
 
+    syncCapacity(company);
     if (!company.isPlayer && a.defId !== 'entry' && a.defId !== 'nextgen') return;
     const label =
         def.levels && a.defId !== 'nextgen'
@@ -267,7 +334,7 @@ export function progressInitiatives(state: GameState, events: GameEvent[]): void
         if (company.bankrupt) continue;
         const remaining: ActiveInitiative[] = [];
         // Work out every crew first, so finishing one project does not speed up another this month.
-        const crews = company.active.map((a) => crewOn(company, teamFor(company, a.defId, a.countryId), a.people));
+        const crews = company.active.map((a) => crewFor(company, a));
         company.active.forEach((a, i) => (a.work -= crews[i]));
         for (const a of company.active) {
             if (a.work <= 1e-6) complete(state, company, a, events);

@@ -4,7 +4,7 @@ import type { GameState } from '../engine/types';
 const DB_NAME = 'corporate-inc';
 const STORE = 'saves';
 const SLOT = 'autosave';
-const SAVE_VERSION = 17;
+const SAVE_VERSION = 25;
 
 function db() {
     return openDB(DB_NAME, 1, {

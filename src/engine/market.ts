@@ -1,6 +1,7 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { RULES } from '../industries/consumer-electronics';
 import { effectiveAppeal } from './product';
+import { teamKey, teamSize } from './staff';
 import {
     adCeilingBonus,
     adUpkeepPerUnit,
@@ -14,9 +15,10 @@ import {
     reachBonus,
     reachSpeedMult,
     runningCostFactor,
-    trackAppeal
+    trackAppeal,
+    costIndex
 } from './tracks';
-import type { Company, CountryDef, GameState, MarketPhase, MarketPosition } from './types';
+import type { Company, CountryDef, DemandDrivers, GameState, MarketPhase, MarketPosition } from './types';
 
 export function modifierProduct(
     state: GameState,
@@ -112,6 +114,41 @@ export function offerScore(state: GameState, company: Company, country: CountryD
     );
 }
 
+/** Each factor of the player's offer in one region, with the rivals it is up against. */
+export function demandDrivers(state: GameState, company: Company, country: CountryDef): DemandDrivers {
+    const pos = company.markets[country.id];
+    const price = pos.price * modifierProduct(state, 'price', country.id, company.id);
+    const expected = localRefPrice(state, country);
+    const rivalOffers = state.companies
+        .filter((c) => c.id !== company.id && c.markets[country.id].present && !c.bankrupt)
+        .map((c) => ({
+            name: c.name,
+            price: Math.round(c.markets[country.id].price * modifierProduct(state, 'price', country.id, c.id)),
+            pull: offerScore(state, c, country)
+        }));
+    return {
+        market: marketDemand(state, country),
+        awareness: effectiveAwareness(company, country.id),
+        reach: effectiveReach(company, country.id),
+        appeal: localAppeal(company, country) / RULES.appealRef,
+        price: Math.round(price),
+        expected: Math.round(expected),
+        priceFactor: Math.min(
+            RULES.maxPriceFactor,
+            Math.pow((expected * priceTolerance(company, country.id)) / price, RULES.priceElasticity)
+        ),
+        loyalty: loyaltyMult(company, state.month - pos.enteredMonth),
+        rivals: rivalOffers.reduce((sum, r) => sum + r.pull, 0),
+        rivalOffers
+    };
+}
+
+/** The demand a set of drivers gives. Swap one driver for an older value to see what its change was worth. */
+export function demandFrom(d: DemandDrivers): number {
+    const pull = d.awareness * d.reach * d.appeal * d.appeal * d.priceFactor * d.loyalty;
+    return (d.market * pull) / (pull + d.rivals + RULES.outsideOption);
+}
+
 /**
  * Split each market's demand among the companies present. Local brands and non-consumption
  * always keep a slice (the outside option), so no upgrade guarantees share.
@@ -125,6 +162,8 @@ export function allocateDemand(state: GameState): void {
         state.companies.forEach((c, i) => {
             const pos = c.markets[country.id];
             pos.demand = Math.round((total * scores[i]) / denom);
+            // Keep the player's working, so the region panel can say why demand moved.
+            if (c.isPlayer && pos.present) pos.drivers = demandDrivers(state, c, country);
         });
     }
 }
@@ -138,6 +177,11 @@ export function emptyPosition(): MarketPosition {
         priceOffset: 0,
         enteredMonth: 0,
         appealBonus: 0,
+        owners: 0,
+        wordOfMouth: 0,
+        factories: 0,
+        lines: 0,
+        shifts: 0,
         capacity: 0,
         inventory: 0,
         forecast: 0,
@@ -152,10 +196,15 @@ export function emptyPosition(): MarketPosition {
     };
 }
 
-/** Monthly cost of running a sales office here; pass the company to include its Regional hubs saving. */
+/**
+ * Monthly cost of selling here: a fixed office plus a sales network that grows with the phones you
+ * sell. Pass the company to use its sales and its Regional hubs saving; without one this is the
+ * office alone.
+ */
 export function countryRunningCost(countryId: string, company?: Company): number {
     const c = COUNTRY_BY_ID[countryId];
-    const base = RULES.countryFixedCost + c.marketSize * RULES.countryCostPerUnit;
+    const sold = company ? company.markets[countryId].units : 0;
+    const base = RULES.countryFixedCost * costIndex(c.id) + sold * RULES.countryCostPerUnit;
     return Math.round(base * (company ? runningCostFactor(company, countryId) : 1));
 }
 
@@ -191,7 +240,9 @@ export function reachSpeed(company: Company, countryId: string): number {
 /** Monthly upkeep of the advertising levels held: scales with the size of the markets you sell in. */
 export function marketingCost(company: Company): number {
     let cost = 0;
-    for (const c of COUNTRIES) if (company.markets[c.id].present) cost += c.marketSize * adUpkeepPerUnit(company, c.id);
+    // Media is priced locally, like wages.
+    for (const c of COUNTRIES)
+        if (company.markets[c.id].present) cost += c.marketSize * adUpkeepPerUnit(company, c.id) * costIndex(c.id);
     return Math.round(cost);
 }
 
@@ -202,7 +253,21 @@ export function presentMarketSize(company: Company): number {
     return size;
 }
 
-/** One month of organic growth: awareness drifts to its ceiling, reach follows an S-curve. */
+/**
+ * Word of mouth: awareness that owners add in a month. It grows with the share of the market that
+ * owns your phone and with how good the phone is, and the Word of mouth track multiplies it.
+ */
+export function wordOfMouthGain(company: Company, countryId: string): number {
+    const country = COUNTRY_BY_ID[countryId];
+    const owners = company.markets[countryId].owners;
+    if (owners <= 0) return 0;
+    const liked = localAppeal(company, country) / RULES.appealRef;
+    return (
+        RULES.organic.wordOfMouthSpread * (owners / country.marketSize) * liked * awarenessSpeedMult(company, countryId)
+    );
+}
+
+/** One month of organic growth: owners spread the word, awareness drifts to its ceiling, reach follows an S-curve. */
 export function growMarkets(company: Company, blocker?: Company): void {
     for (const id of presentMarkets(company)) {
         const pos = company.markets[id];
@@ -210,11 +275,23 @@ export function growMarkets(company: Company, blocker?: Company): void {
         const plateau = reachPlateau(company, id);
         const rate = awarenessRate(company, id);
         // Exclusive deals (the blocker's Legal level 3 in this region) slow everyone else's reach here.
+        // This month's buyers become owners; old phones are replaced over time.
+        pos.owners = pos.owners * (1 - 1 / RULES.organic.ownerMonths) + pos.units;
+        // Anyone can buy from your own web store, so reach never starts from nothing.
+        pos.reach = Math.max(pos.reach, RULES.organic.webStoreReach);
         const blocked = !!blocker && blocker.markets[id].present && lvlIn(blocker, 'legal', id) >= 3;
         const speed = reachSpeed(company, id) * (blocked ? RULES.tracks.legalRivalReach : 1);
         if (pos.awareness < ceiling) pos.awareness += (ceiling - pos.awareness) * rate;
         else pos.awareness -= (pos.awareness - ceiling) * RULES.awarenessDecay;
-        if (pos.reach < plateau) {
+        // Owners talk: a push on top of the drift, up to the same ceiling.
+        const talk = Math.min(wordOfMouthGain(company, id), Math.max(0, ceiling - pos.awareness));
+        pos.awareness += talk;
+        pos.wordOfMouth = talk;
+        // Shops and distributors need someone to sign them up: with no Marketing people here, only the web store sells.
+        const selling = !company.isPlayer || teamSize(company, teamKey('growth', id)) > 0;
+        if (!selling) {
+            pos.reach = Math.max(RULES.organic.webStoreReach, pos.reach * (1 - RULES.organic.unstaffedReachLoss));
+        } else if (pos.reach < plateau) {
             pos.reach = Math.min(plateau, pos.reach + speed * (pos.reach + 0.05) * (1 - pos.reach / plateau));
         } else if (pos.reach > plateau) {
             // A lowered cap (regulatory restriction) pulls reach back down over time.

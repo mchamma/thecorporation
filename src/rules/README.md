@@ -2,6 +2,50 @@
 
 These JSON files are read by the game engine. Edit a number, save, and the running dev server reloads with the new value. Start a new game after changing them. JSON has no comments, so the fields are explained here.
 
+## game.json
+
+How a game starts and how it ends.
+
+| Field                                                      | Meaning                                                                                                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start.cash`                                               | Cash on day one                                                                                                                                              |
+| `start.shares`, `start.sharePrice`                         | Shares and their opening price. Keep shares × price equal to the cash, since cash is all the company is worth on day one                                     |
+| `start.homeAwareness`, `start.homeReach`                   | Your awareness and reach at home on day one (0 to 1)                                                                                                         |
+| `start.rivalHomeAwareness`, `start.rivalHomeReach`         | The same for rivals in their home regions. They start slightly ahead                                                                                         |
+| `start.departmentFunds`                                    | The default day-one split of the cash between departments, in dollars. The player can change it before approving                                             |
+| `start.fundStep`                                           | The amount moved by one tap when shifting cash into or out of a department fund                                                                              |
+| `start.boardGraceMonths`                                   | Months over which the board's displeasure with losses and a weak share price builds to full weight                                                           |
+| `end.sharePriceFloor`, `end.sharePriceFloorMonths`         | The lowest the price can go, and how many months in a row at that price ends the game                                                                        |
+| `end.rivalShareOfSales`                                    | Rivals' share of the phones sold by all three companies that ends the game                                                                                   |
+| `end.rivalShareFromMonth`, `end.rivalShareMonths`          | The month that rule starts to count, and how many months in a row it must hold                                                                               |
+| `end.rivalShareWarning`, `end.rivalShareWarningLeadMonths` | Rivals' share at which Global share turns red, and how many months before the rule starts that red can show                                                  |
+| `organic.webStoreReach`                                    | Reach never falls below this in a region a company operates in (its own web store)                                                                           |
+| `organic.wordOfMouthSpread`                                | Awareness added per month when owners equal one month of the region's market (0.1 = 10 points). Scales with owners, phone appeal and the Word of mouth track |
+| `organic.ownerMonths`                                      | How long a buyer stays an owner, on average                                                                                                                  |
+
+Borrowing (`finance`):
+
+| Field                                 | Meaning                                                                       |
+| ------------------------------------- | ----------------------------------------------------------------------------- |
+| `baseInterestRate`                    | Yearly interest for a new company with no Compliance or Audit levels          |
+| `perComplianceLevel`, `perAuditLevel` | Points off the rate for each level (company-wide average, rounded down)       |
+| `perYearInBusiness`, `maturityYears`  | Points off for each full year in business, and the number of years that count |
+| `minInterestRate`                     | The lowest the rate can go before any scrutiny penalty                        |
+| `loanRounding`                        | "Borrow and buy" rounds the loan up to a multiple of this                     |
+
+The starting factory is `home` in supply.json, and the starting team size is `startingTeam` in staff.json.
+
+## rivals.json
+
+How fast the two rival companies grow.
+
+| Field                         | Meaning                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------- |
+| `movesPerMonth`, `moveChance` | Decisions a rival may take each month, and the chance it takes each one |
+| `firstEntryMonth`             | The earliest month a rival may start entering a second region           |
+| `monthsBetweenEntries`        | The wait between one region entry and the next                          |
+| `levelUnlockMonths`           | The month from which rivals may start level 1, 2 and 3 of any track     |
+
 ## staff.json
 
 | Field                 | Meaning                                                                                                             |
@@ -13,7 +57,16 @@ These JSON files are read by the game engine. Edit a number, save, and the runni
 | `severanceMonths`     | Months of salary paid per person laid off                                                                           |
 | `layoffBoardPenalty`  | Board confidence lost per round of layoffs                                                                          |
 | `maxParallelProjects` | Most projects one team can run side by side                                                                         |
-| `maxSpeed`            | How much faster than planned a project can go when extra people are on it (2 = twice as fast)                       |
+
+### projects
+
+How the size of a team's work grows with sales. Headcount only sets how fast projects go and keeps built levels running.
+
+| Field             | Meaning                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `salesPerScale`   | Per department: the monthly revenue (in the team's region; the whole company for Product) at which the work doubles. The size factor is revenue ÷ this figure, and never less than 1 |
+| `supportPerLevel` | People each built level needs to keep running, before the size factor (0.5 = one person per two levels in a small market)                                                            |
+| `rollbackMonths`  | Month closes a team can stay smaller than its levels need before it loses its highest level; it then loses another every this many months                                            |
 
 ### skills
 
@@ -30,15 +83,15 @@ The skill ladder, lowest first. Every team starts at the first skill and is trai
 
 One entry per action. Tracks have three entries, one per level; `capacity` and `entry` have one, used every time.
 
-| Field    | Meaning                                                                                                                   |
-| -------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `skill`  | The skill the team needs before it can start the action                                                                   |
-| `people` | The crew the action is planned for. The team must be at least this big to start it, and cannot shrink below it afterwards |
-| `months` | How long it takes with exactly that crew                                                                                  |
+| Field    | Meaning                                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `skill`  | The skill the team needs before it can start the action                                                              |
+| `people` | The crew the action is planned for in a small market. For a track level this is multiplied by the team's size factor |
+| `months` | How long it takes with that crew. More people do not make it faster; fewer make it slower                            |
 
-The work in an action is `people × months` person-months. Each month a team splits its people equally between its running projects, and each project advances by the people on it (never more than `people × maxSpeed`).
+The work in an action is `people × months` person-months, fixed when it starts. Each month a team splits its people equally between its running projects, and each project advances by the people on it (never more than its full-speed crew). A team with nobody cannot start a project; with at least one person nothing is blocked for lack of people. Factories and lines are the exception: they take their listed months whatever the team.
 
-- Online ads level 1 is 10 people × 2 months = 20 person-months. A team of 10 takes 2 months; a team of 20 takes 1.
+- Online ads level 1 is 5 people × 2 months = 10 person-months. A team of 5 takes 2 months; a team of 2 takes 5; a team of 10 still takes 2.
 - A team of 20 running two 10-person projects puts 10 on each: both take their planned time.
 - A team of 10 running two 10-person projects puts 5 on each: both take twice as long.
 
@@ -48,14 +101,42 @@ Rival companies are not managed team by team: their projects always take the pla
 
 Every region the player sells in has its own factory and its own stock. A region sells what it makes; demand it cannot meet can be filled from the home region's spare stock.
 
-| Field                     | Meaning                                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `startCapacity`           | Units a month the home factory can make on day one. A newly entered region starts with no factory |
-| `productionBuffer`        | A factory makes enough to hold this multiple of expected demand (1.1 = 10% spare)                 |
-| `upkeepPerUnitOfCapacity` | Monthly upkeep per unit of capacity, whether it is used or not                                    |
-| `expansionCostPerUnit`    | Cost of a capacity expansion per unit added                                                       |
-| `expansionShare`          | An expansion adds this share of the region's current capacity (0.5 = +50%)                        |
-| `minExpansionUnits`       | ...but never fewer units than this, which is also the size of a region's first factory            |
-| `shippingCostPerUnit`     | Freight per phone shipped from the home region to cover another region's unmet demand             |
-| `shipFromHomeByDefault`   | Whether a newly entered region has shipping from home switched on                                 |
-| `shortageCostIncrease`    | How much a component shortage raises unit cost (0.16 = 16%), before Supply resilience             |
+| Field                     | Meaning                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startCapacity`           | Units a month the home factory can make on day one. A newly entered region starts with no factory                                                    |
+| `productionBuffer`        | A factory makes enough to hold this multiple of expected demand (1.1 = 10% spare)                                                                    |
+| `upkeepPerUnitOfCapacity` | Monthly upkeep per unit of capacity, whether it is used or not                                                                                       |
+| `localCostFloor`          | How much of a cost is the same everywhere. 0.1 means 10% is fixed and 90% follows the region's wealth (production cost, wages, advertising, offices) |
+| `expansionCostPerUnit`    | Cost of a capacity expansion per unit added                                                                                                          |
+| `expansionShare`          | An expansion adds this share of the region's current capacity (0.5 = +50%)                                                                           |
+| `minExpansionUnits`       | ...but never fewer units than this, which is also the size of a region's first factory                                                               |
+| `shippingCostPerUnit`     | Freight per phone shipped from the home region to cover another region's unmet demand                                                                |
+| `shipFromHomeByDefault`   | Whether a newly entered region has shipping from home switched on                                                                                    |
+| `shortageCostIncrease`    | How much a component shortage raises unit cost (0.16 = 16%), before Supply resilience                                                                |
+
+### Factories, lines and shifts (the player)
+
+Capacity in a region = lines × shifts × output per line.
+
+| Field                          | Meaning                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| `home`                         | What the home region starts with: `factories`, `lines`, `shifts`                   |
+| `factory.cost`                 | Price of a region's first factory                                                  |
+| `factory.costGrowthPerFactory` | Each further factory in the same region costs this much more (0.25 = +25% each)    |
+| `factory.includedLines`        | Lines a new factory comes with                                                     |
+| `factory.maxLines`             | Most lines one factory can hold                                                    |
+| `factory.upkeepPerMonth`       | Fixed monthly cost per factory                                                     |
+| `line.cost`                    | Price of adding one line                                                           |
+| `line.unitsPerShift`           | Phones one line makes per shift a month, before productivity                       |
+| `line.upkeepPerMonth`          | Fixed monthly cost per line                                                        |
+| `shifts.max`                   | Most shifts a region can run                                                       |
+| `shifts.workersPerLine`        | Workers one line needs for one shift                                               |
+| `shifts.wagePerWorker`         | Monthly wage per worker on the first, second, third shift                          |
+| `shifts.hireCostPerWorker`     | Recruiting cost per worker when a shift is added                                   |
+| `shifts.severanceMonths`       | Months of wages paid per worker when a shift is dropped                            |
+| `shifts.layoffBoardPenalty`    | Board confidence lost when a shift is dropped                                      |
+| `automationOutputPerLevel`     | Extra output per line for each Automation level (0.15 = +15%)                      |
+| `automationWorkersPerLevel`    | Share of shift workers each Automation level removes                               |
+| `skillOutput`                  | Extra output per line by skill of the region's Operations team, lowest skill first |
+
+How long a factory or a line takes to build is in `actions.json` (`factory`, `line`). `upkeepPerUnitOfCapacity`, `expansionCostPerUnit`, `expansionShare` and `minExpansionUnits` now apply only to rival companies, which still run one pooled factory.

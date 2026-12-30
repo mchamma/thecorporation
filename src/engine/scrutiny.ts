@@ -164,7 +164,8 @@ export function scrutinyPressure(state: GameState, company: Company, kind: Scrut
         raw = S.perMarket * markets + S.debtWeight * Math.min(1, company.debt / line);
         track = 'audit';
     }
-    return Math.round(Math.min(100, raw) * (1 - S.cutPerLevel * lvlAvg(company, track)));
+    const base = Math.round(Math.min(100, raw) * (1 - S.cutPerLevel * lvlAvg(company, track)));
+    return base;
 }
 
 /** Monthly: meters drift toward their pressure; high meters bring fines and standing penalties. */

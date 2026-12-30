@@ -6,8 +6,17 @@ import { applyCommand, createGame, tick } from '../engine/simulation';
 import type { Dept, GameCommand, GameState } from '../engine/types';
 import { clearSave, loadGame, saveGame } from '../services/saveGame';
 
-export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'phase';
-export type Panel = Dept | 'report' | 'news' | 'budget' | null;
+export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'supply';
+
+/** What the map is coloured by; the region panel shows the matching view. */
+export const MAP_MODES: { id: MapMode; name: string }[] = [
+    { id: 'share', name: 'Share' },
+    { id: 'awareness', name: 'Awareness' },
+    { id: 'profit', name: 'Profit' },
+    { id: 'competition', name: 'Rivals' },
+    { id: 'supply', name: 'Supply' }
+];
+export type Panel = Dept | 'report' | 'news' | 'budget' | 'share' | null;
 
 /** Real milliseconds per simulated month at 1x speed. */
 const MONTH_MS = 10_000;
@@ -41,6 +50,10 @@ export const useGameStore = defineStore('game', () => {
             state.value.budgetDue
     );
 
+    /** Time stands still while a department screen is open, and picks up at the same speed when it closes. */
+    const DEPT_PANELS: Panel[] = ['growth', 'product', 'operations', 'governance'];
+    const held = computed(() => DEPT_PANELS.includes(panel.value));
+
     function notify(message: string) {
         toast.value = message;
         if (toastTimer) clearTimeout(toastTimer);
@@ -57,7 +70,8 @@ export const useGameStore = defineStore('game', () => {
         state.value = result.state;
         monthProgress.value = 0;
         if (result.state.month % 3 === 0 || result.state.status !== 'playing') persist();
-        if (result.state.status !== 'playing') speed.value = 0;
+        // A board warning stops the clock for good: the player restarts it once they have dealt with it.
+        if (result.state.status !== 'playing' || result.state.warning) speed.value = 0;
     }
 
     function frame() {
@@ -65,7 +79,7 @@ export const useGameStore = defineStore('game', () => {
         // Cap the delta so a stalled or backgrounded tab never produces catch-up ticks.
         const dt = Math.min(now - last, FRAME_MS * 3);
         last = now;
-        if (speed.value === 0 || blocked.value || document.hidden) return;
+        if (speed.value === 0 || blocked.value || held.value || document.hidden) return;
         monthProgress.value += (dt * speed.value) / MONTH_MS;
         if (monthProgress.value >= 1) step();
     }
@@ -173,6 +187,7 @@ export const useGameStore = defineStore('game', () => {
         objectives,
         share,
         blocked,
+        held,
         newGame,
         continueGame,
         checkSave,

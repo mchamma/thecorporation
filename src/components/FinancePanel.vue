@@ -516,8 +516,8 @@ const cashLines = computed(() => [
                 </p>
             </div>
 
-            <details class="more">
-                <summary>Last month in detail</summary>
+            <section class="more">
+                <h4>Last month in detail</h4>
                 <div class="report-grid">
                     <div class="card">
                         <h3>Profit last month</h3>
@@ -550,7 +550,7 @@ const cashLines = computed(() => [
                         </table>
                     </div>
                 </div>
-            </details>
+            </section>
         </div>
     </div>
 </template>

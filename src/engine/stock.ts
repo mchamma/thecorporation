@@ -148,6 +148,7 @@ export function updateStock(state: GameState, p: Company): void {
     if (s.public) price *= 1 + (nextRandom(state) * 2 - 1) * K.noise;
     s.price = Math.max(K.minPrice, Math.round(price * 100) / 100);
     s.above = s.public && s.price >= K.target ? s.above + 1 : 0;
+    s.floor = s.price <= K.minPrice ? s.floor + 1 : 0;
 }
 
 /** Price change over the last `months` months: −0.2 means down 20%. */
@@ -157,7 +158,11 @@ export function priceChange(state: GameState, months: number): number {
     return then > 0 ? state.stock.price / then - 1 : 0;
 }
 
-/** Where the board expects the price to be by now: steady compound growth from the start to the target. */
+/**
+ * Where the board expects the price to be by now: steady compound growth that reaches the target at
+ * the ten-year mark and keeps climbing after it, so standing still is never enough.
+ */
 export function expectedPrice(state: GameState): number {
-    return K.startPrice * Math.pow(K.target / K.startPrice, state.month / RULES.totalMonths);
+    const pace = K.startPrice * Math.pow(K.target / K.startPrice, state.month / RULES.totalMonths);
+    return Math.min(K.target * 20, pace);
 }

@@ -1,10 +1,12 @@
 import { COUNTRIES } from '../data/countries';
+import { DEPTS } from '../data/initiatives';
 import { payroll, syncRivalStaff, totalPayroll } from './staff';
 import { DEPT_IDS } from './budget';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, fundDepartments, spendFrom } from './budget';
 import { countryRunningCost, localCostFactor, marketingCost, modifierProduct } from './market';
-import { lvlIn } from './tracks';
+import { lvlIn, costIndex } from './tracks';
+import { plantUpkeep, syncCapacity } from './factory';
 import { annualInterestRate, collectionRate, creditMult, upkeepFactor } from './tracks';
 import type { Company, GameEvent, GameState, MonthFinancials } from './types';
 
@@ -44,6 +46,31 @@ export function takeLoan(company: Company, amount: number): string | null {
     return null;
 }
 
+export interface LoanOffer {
+    /** What to borrow to cover the purchase, rounded up; 0 when cash already covers it. */
+    amount: number;
+    rate: number;
+    /** Interest a month on that amount. */
+    monthly: number;
+    /** Set when the bank will not lend that much. */
+    refused: string;
+}
+
+/** The loan that would cover a purchase the company cannot pay for from cash. */
+export function loanOffer(company: Company, month: number, cost: number): LoanOffer {
+    const step = RULES.lending.loanRounding;
+    const amount = Math.max(0, Math.ceil((cost - company.cash) / step) * step);
+    const rate = annualInterestRate(company, month);
+    const room = Math.max(0, creditLimit(company) - company.debt);
+    return {
+        amount,
+        rate,
+        monthly: Math.round((amount * rate) / 12),
+        refused:
+            amount > room ? `The bank will lend only $${Math.round(room / 1000).toLocaleString('en-US')}k more` : ''
+    };
+}
+
 export function repayLoan(company: Company, amount: number): string | null {
     const pay = Math.min(amount, company.debt, Math.max(0, company.cash));
     if (!(pay > 0)) return company.debt <= 0 ? 'No debt to repay' : 'Not enough cash';
@@ -77,7 +104,12 @@ export function shortageFactor(state: GameState, company: Company, regionId: str
 
 /** What it costs the player to make one phone in a region's factory this month. */
 export function regionUnitCost(state: GameState, company: Company, regionId: string): number {
-    return Math.round(company.unitCost * localCostFactor(company, regionId) * shortageFactor(state, company, regionId));
+    return Math.round(
+        company.unitCost *
+            costIndex(regionId) *
+            localCostFactor(company, regionId) *
+            shortageFactor(state, company, regionId)
+    );
 }
 
 /** Monthly upkeep of the company's factories (one region's, when given). */
@@ -86,14 +118,16 @@ export function factoryUpkeep(company: Company, regionId?: string): number {
     let total = 0;
     for (const c of COUNTRIES) {
         if (regionId && c.id !== regionId) continue;
-        total += company.markets[c.id].capacity * RULES.capacityUpkeep * upkeepFactor(company, c.id);
+        total += plantUpkeep(company, c.id);
     }
     return total;
 }
 
 /** Rivals: one factory and one stock for the whole company, shared out evenly when short. */
 function pooledSupply(state: GameState, company: Company): Supply {
-    const unitCost = Math.round(company.unitCost * shortageFactor(state, company, company.homeId));
+    const unitCost = Math.round(
+        company.unitCost * costIndex(company.homeId) * shortageFactor(state, company, company.homeId)
+    );
     const wanted = COUNTRIES.reduce((sum, c) => sum + company.markets[c.id].demand, 0);
     const production = Math.max(
         0,
@@ -134,6 +168,7 @@ function pooledSupply(state: GameState, company: Company): Supply {
 function regionalSupply(state: GameState, company: Company): Supply {
     const K = RULES.supply;
     const home = company.homeId;
+    syncCapacity(company);
     const regions = COUNTRIES.filter((c) => company.markets[c.id].present).map((c) => c.id);
     const out: Supply = {
         units: {},
@@ -235,7 +270,7 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
                 events.push({
                     month: state.month,
                     kind: 'bad',
-                    title: `${d[0].toUpperCase()}${d.slice(1)} cannot cover its payroll`,
+                    title: `${DEPTS.find((x) => x.id === d)!.name} cannot cover its payroll`,
                     text: 'Salaries were paid from cash and the department fund is overdrawn. Raise its budget share or shrink the team.'
                 });
             }
@@ -251,7 +286,7 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
                 month: state.month,
                 kind: 'bad',
                 title: 'Advertising on hold',
-                text: 'The Growth fund cannot cover advertising upkeep. Awareness will fade until the fund recovers.'
+                text: 'The Marketing fund cannot cover advertising upkeep. Awareness will fade until the fund recovers.'
             });
         }
         company.marketingPaused = unfunded;
@@ -259,7 +294,8 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     if (company.marketingPaused) marketing = 0;
     if (company.isPlayer) spendFrom(company, 'growth', marketing);
     const cashOpex = Math.round(
-        RULES.hqOverhead +
+        // The head office is paid for at home-region prices.
+        Math.round(RULES.hqOverhead * costIndex(company.homeId)) +
             payrollCost +
             marketing +
             countryCosts +
@@ -267,7 +303,7 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
             shipping +
             revenue * (RULES.salesCostRate + RULES.hqRevenueRate)
     );
-    const interest = Math.round((company.debt * annualInterestRate(company)) / 12);
+    const interest = Math.round((company.debt * annualInterestRate(company, state.month)) / 12);
     const opex = cashOpex + company.monthSpend + company.pendingWriteOff;
     const profit = revenue - cogs - opex - interest;
 

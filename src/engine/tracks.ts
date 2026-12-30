@@ -5,12 +5,31 @@ import type { Company, CountryDef, InitiativeDef, InitiativeEffect, ScrutinyKind
 
 const T = RULES.tracks;
 
+const TOP_POWER = Math.max(...COUNTRIES.map((c) => c.purchasingPower));
+
 /**
- * Growth, Operations (except the factory) and Governance tracks are bought region by region.
- * Product tracks belong to the whole company. Capacity is regional too: each region has its own factory.
+ * How dear it is to make things and pay people in a region, against the wealthiest one (1.0).
+ * Poorer regions sell at lower prices, but wages and production cost less there too.
+ */
+export function costIndex(regionId: string): number {
+    const c = COUNTRY_BY_ID[regionId];
+    if (!c) return 1;
+    const floor = RULES.supply.localCostFloor;
+    return floor + ((1 - floor) * c.purchasingPower) / TOP_POWER;
+}
+
+/** Governance tracks bought once for the whole company and run from the home region. */
+const HEAD_OFFICE = new Set<string>(['legal', 'audit']);
+
+/**
+ * Growth and Operations tracks and Compliance are bought region by region. Product tracks belong to
+ * the whole company, and so do Legal and Audit. Capacity is regional too: each region has its own factory.
  */
 export function isRegionalTrack(def: InitiativeDef): boolean {
-    return (!!def.levels || def.id === 'capacity') && def.dept !== 'product';
+    if (HEAD_OFFICE.has(def.id)) return false;
+    return (
+        (!!def.levels || def.id === 'capacity' || def.id === 'factory' || def.id === 'line') && def.dept !== 'product'
+    );
 }
 export function isRegional(id: InitiativeEffect): boolean {
     return isRegionalTrack(INITIATIVE_BY_ID[id]);
@@ -27,6 +46,14 @@ function presentIds(company: Company): string[] {
 export function lvlIn(company: Company, id: TrackId, regionId: string): number {
     if (company.isPlayer && isRegional(id)) return company.completed[`${id}@${regionId}`] ?? 0;
     return company.completed[id] ?? 0;
+}
+
+/**
+ * The Compliance level that decides where a company may expand: the player's is the one held at home,
+ * so a newly entered region never closes the door on the next one.
+ */
+export function entryCompliance(company: Company): number {
+    return company.isPlayer ? lvlIn(company, 'compliance', company.homeId) : lvl(company, 'compliance');
 }
 
 /** Average level of a track across the regions the company sells in (not rounded). */
@@ -161,9 +188,37 @@ export function expansionFactor(company: Company, regionId: string): number {
 
 // --- Governance ---
 
-export function annualInterestRate(company: Company): number {
-    const base = lvl(company, 'audit') >= 1 ? T.auditInterestRate : RULES.interestRate;
-    return base + (scrutinyBand(company, 'auditors') >= 2 ? RULES.scrutiny.interestPenalty : 0);
+/**
+ * What the bank charges a year. A new company with no controls pays the base rate; Compliance and
+ * Audit levels (company-wide averages) and years in business bring it down, to a floor. Auditors'
+ * scrutiny adds a penalty on top.
+ */
+export function annualInterestRate(company: Company, month: number): number {
+    const L = RULES.lending;
+    const years = Math.min(L.maturityYears, Math.floor(month / 12));
+    const earned =
+        L.perComplianceLevel * lvl(company, 'compliance') +
+        L.perAuditLevel * lvl(company, 'audit') +
+        L.perYearInBusiness * years;
+    const rate = Math.max(L.minInterestRate, L.baseInterestRate - earned);
+    return rate + (scrutinyBand(company, 'auditors') >= 2 ? RULES.scrutiny.interestPenalty : 0);
+}
+
+/** The parts of the rate, for showing the player why it is what it is. */
+export function interestBreakdown(company: Company, month: number): string {
+    const L = RULES.lending;
+    const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
+    const parts = [`${pct(L.baseInterestRate)} for a new company`];
+    const c = lvl(company, 'compliance');
+    const a = lvl(company, 'audit');
+    const years = Math.min(L.maturityYears, Math.floor(month / 12));
+    if (c) parts.push(`−${pct(L.perComplianceLevel * c)} Compliance ${c}`);
+    if (a) parts.push(`−${pct(L.perAuditLevel * a)} Audit ${a}`);
+    if (years)
+        parts.push(`−${pct(L.perYearInBusiness * years)} for ${years} year${years === 1 ? '' : 's'} in business`);
+    if (scrutinyBand(company, 'auditors') >= 2)
+        parts.push(`+${pct(RULES.scrutiny.interestPenalty)} auditors' scrutiny`);
+    return parts.join(', ');
 }
 
 /** Share of what customers owe that is collected each month. */

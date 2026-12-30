@@ -183,7 +183,7 @@ export const INITIATIVES: InitiativeDef[] = [
         'operations',
         'Factory',
         'Automation',
-        'Each level cuts factory upkeep by 20% and makes capacity expansions 10% cheaper.',
+        'Each level makes every line in this region produce 15% more and cuts the workers a shift needs by 15%.',
         450_000,
         [['Line automation'], ['Robotics'], ['Lights-out factory']]
     ),
@@ -206,6 +206,28 @@ export const INITIATIVES: InitiativeDef[] = [
         duration: plan('capacity').months,
         people: plan('capacity').people,
         skill: plan('capacity').skill
+    },
+    {
+        id: 'factory',
+        dept: 'operations',
+        name: 'Build a factory',
+        desc: 'A new plant in this region, with its first production lines.',
+        scope: 'global',
+        baseCost: 0,
+        duration: plan('factory').months,
+        people: plan('factory').people,
+        skill: plan('factory').skill
+    },
+    {
+        id: 'line',
+        dept: 'operations',
+        name: 'Add a production line',
+        desc: 'One more line in a factory that has room for it.',
+        scope: 'global',
+        baseCost: 0,
+        duration: plan('line').months,
+        people: plan('line').people,
+        skill: plan('line').skill
     },
 
     // --- Governance: compliance, legal and audit ---
@@ -231,7 +253,10 @@ export const INITIATIVES: InitiativeDef[] = [
         ['Exclusive deals', "Rivals' reach grows 20% slower in markets you sell in."]
     ]),
     track('audit', 'governance', 'Audit', 'Audit', 'Each level cuts auditor scrutiny by 25%.', 300_000, [
-        ['ERP system', 'One set of books lenders can trust: interest on debt falls from 9% to 6% a year.'],
+        [
+            'ERP system',
+            'One set of books lenders can trust. Every Audit level takes 1.5 points off the interest on your debt.'
+        ],
         [
             'Internal controls',
             'Approvals and credit checks on every sale: 20 points more of what customers owe is collected each month.'
@@ -296,7 +321,7 @@ export const COMBOS: ComboDef[] = [
         id: 'lean',
         dept: 'operations',
         name: 'Lean supply chain',
-        desc: 'Capacity expansions cost 30% less.',
+        desc: 'Factories and production lines cost 30% less.',
         needs: [
             ['cost_engineering', 2],
             ['hubs', 2]
@@ -305,7 +330,7 @@ export const COMBOS: ComboDef[] = [
 ];
 
 export const DEPTS: { id: Dept; name: string; icon: string; blurb: string }[] = [
-    { id: 'growth', name: 'Growth', icon: '📣', blurb: 'Marketing and sales: how fast you spread, and where.' },
+    { id: 'growth', name: 'Marketing', icon: '📣', blurb: 'Advertising and sales: how fast you spread, and where.' },
     { id: 'product', name: 'Product', icon: '🔬', blurb: 'How well you convert and what price you can hold.' },
     { id: 'operations', name: 'Operations', icon: '🏭', blurb: 'What it costs to make, ship and run.' },
     { id: 'governance', name: 'Governance', icon: '⚖️', blurb: 'Compliance, legal and audit.' }
@@ -329,6 +354,8 @@ export const TRACK_ICONS: Partial<Record<InitiativeEffect, string>> = {
     automation: '🤖',
     supply: '⛓️',
     capacity: '🏗️',
+    factory: '🏭',
+    line: '⚙️',
     compliance: '📜',
     legal: '🛡️',
     audit: '🧾'

@@ -1,5 +1,5 @@
 {
-    "startCapacity": 5000,
+    "startCapacity": 1250,
     "productionBuffer": 1.1,
     "upkeepPerUnitOfCapacity": 15,
     "expansionCostPerUnit": 220,
@@ -7,5 +7,34 @@
     "minExpansionUnits": 4000,
     "shippingCostPerUnit": 30,
     "shipFromHomeByDefault": true,
-    "shortageCostIncrease": 0.16
+    "shortageCostIncrease": 0.16,
+    "home": {
+        "factories": 1,
+        "lines": 1,
+        "shifts": 1
+    },
+    "factory": {
+        "cost": 1600000,
+        "costGrowthPerFactory": 0.25,
+        "includedLines": 2,
+        "maxLines": 4,
+        "upkeepPerMonth": 20000
+    },
+    "line": {
+        "cost": 450000,
+        "unitsPerShift": 1250,
+        "upkeepPerMonth": 5000
+    },
+    "shifts": {
+        "max": 3,
+        "workersPerLine": 10,
+        "wagePerWorker": [1500, 1800, 2200],
+        "hireCostPerWorker": 2000,
+        "severanceMonths": 1,
+        "layoffBoardPenalty": 1
+    },
+    "automationOutputPerLevel": 0.15,
+    "automationWorkersPerLevel": 0.15,
+    "skillOutput": [0, 0.05, 0.1],
+    "localCostFloor": 0.1
 }

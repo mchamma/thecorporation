@@ -1,12 +1,11 @@
 {
-    "startingTeam": 10,
-    "hireStep": 10,
-    "maxTeam": 100,
+    "startingTeam": 0,
+    "hireStep": 5,
+    "maxTeam": 5000,
     "hireCostPerPerson": 10000,
     "severanceMonths": 2,
     "layoffBoardPenalty": 1,
     "maxParallelProjects": 3,
-    "maxSpeed": 2,
     "skills": [
         {
             "name": "Entry Level",
@@ -26,5 +25,15 @@
             "trainingCostPerPerson": 30000,
             "trainingMonths": 4
         }
-    ]
+    ],
+    "projects": {
+        "salesPerScale": {
+            "growth": 1500000,
+            "product": 2500000,
+            "operations": 2500000,
+            "governance": 2500000
+        },
+        "supportPerLevel": 0.5,
+        "rollbackMonths": 3
+    }
 }

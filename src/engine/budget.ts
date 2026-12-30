@@ -28,9 +28,44 @@ export function validShares(shares: DeptBudgets): DeptBudgets | string {
     return next;
 }
 
-/** Day one: there is no gross margin yet, so each department starts with a fund sized by its share. */
-export function seedFunds(company: Company): void {
-    for (const d of DEPT_IDS) company.funds[d] = Math.round(RULES.budgetSeed * company.budgetShare[d]);
+/** Check a day-one split of the starting cash; returns the rounded amounts or an error message. */
+export function validStartFunds(company: Company, start: DeptBudgets): DeptBudgets | string {
+    const next = zeroBudgets();
+    for (const d of DEPT_IDS) {
+        if (!(start[d] >= 0)) return 'Invalid department fund';
+        next[d] = Math.round(start[d]);
+    }
+    if (DEPT_IDS.reduce((sum, d) => sum + next[d], 0) > company.cash)
+        return 'Department funds cannot add up to more than the cash you have';
+    return next;
+}
+
+/** Day one: nothing has been sold, so the departments are funded out of the starting cash. */
+export function seedFunds(company: Company, start: DeptBudgets): void {
+    for (const d of DEPT_IDS) company.funds[d] = start[d];
+}
+
+/** Cash that no department has a claim on: what can still be handed to one. */
+export function freeCash(company: Company): number {
+    return Math.max(0, Math.floor(company.cash - DEPT_IDS.reduce((sum, d) => sum + Math.max(0, company.funds[d]), 0)));
+}
+
+export function moveFundsBlocker(company: Company, dept: Dept, amount: number): string | null {
+    if (!DEPT_IDS.includes(dept) || !Number.isFinite(amount) || amount === 0) return 'Invalid amount';
+    if (amount > 0 && amount > company.cash) return 'Not enough cash in the bank';
+    if (amount < 0 && -amount > budgetLeft(company, dept)) return 'The fund does not hold that much';
+    return null;
+}
+
+/**
+ * Raise or lower what a department may spend. No money leaves the bank: a fund is an allowance. The
+ * budget is the CEO's own rule, so the only limit on raising one is having that much cash on hand.
+ */
+export function moveFunds(company: Company, dept: Dept, amount: number): string | null {
+    const blocker = moveFundsBlocker(company, dept, amount);
+    if (blocker) return blocker;
+    company.funds[dept] += Math.round(amount);
+    return null;
 }
 
 /** Month close: each department receives its share of the month's gross margin. Unspent funds carry over. */

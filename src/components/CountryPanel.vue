@@ -16,13 +16,20 @@ import {
 } from '../engine/market';
 import { isLarge, isRegulated, isWealthy } from '../engine/tracks';
 import { RULES } from '../industries/consumer-electronics';
-import { useGameStore } from '../stores/game';
+import { MAP_MODES, useGameStore } from '../stores/game';
 import { dateLabel, money, num, pct } from '../utils/format';
 import InitiativeRow from './InitiativeRow.vue';
+import DemandWhy from './DemandWhy.vue';
+import SupplyChart from './SupplyChart.vue';
 
 const game = useGameStore();
 const def = computed(() => (game.selectedCountryId ? COUNTRY_BY_ID[game.selectedCountryId] : null));
 const pos = computed(() => (def.value && game.player ? game.player.markets[def.value.id] : null));
+/** The panel shows one view at a time: the same one the map is coloured by. */
+const mode = computed(() => game.mapMode);
+const myShare = computed(() => pos.value?.share ?? 0);
+/** What it costs to sell here each month, before advertising. */
+const running = computed(() => (def.value && game.player ? countryRunningCost(def.value.id, game.player) : 0));
 const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 
 const rows = computed(() => {
@@ -134,7 +141,24 @@ const news = computed(() =>
             <button class="btn icon" aria-label="Close" @click="game.selectedCountryId = null">✕</button>
         </header>
 
-        <div v-if="pos.present" class="phase-bar" :aria-label="`Market phase: ${PHASES[phaseIndex]}`">
+        <nav v-if="pos.present" class="panel-modes" role="tablist" aria-label="What to show">
+            <button
+                v-for="m in MAP_MODES"
+                :key="m.id"
+                role="tab"
+                :aria-selected="mode === m.id"
+                :class="{ on: mode === m.id }"
+                @click="game.mapMode = m.id"
+            >
+                {{ m.name }}
+            </button>
+        </nav>
+
+        <div
+            v-if="pos.present && mode === 'share'"
+            class="phase-bar"
+            :aria-label="`Market phase: ${PHASES[phaseIndex]}`"
+        >
             <span v-for="(ph, i) in PHASES" :key="ph" :class="{ now: i === phaseIndex, past: i < phaseIndex }">
                 {{ ph }}
             </span>
@@ -158,8 +182,29 @@ const news = computed(() =>
             <InitiativeRow def-id="entry" :country-id="def.id" />
         </section>
 
-        <!-- Entered: watch the engine, apply boosts -->
-        <section v-else>
+        <!-- Share: how you are doing here at a glance -->
+        <section v-if="pos.present && mode === 'share'">
+            <h3>Your share here</h3>
+            <div class="grid2">
+                <div class="stat">
+                    <label>Share of the market</label><b>{{ pct(myShare, 1) }}</b>
+                </div>
+                <div class="stat">
+                    <label>Units sold</label><b>{{ num(pos.units) }}/mo</b>
+                </div>
+            </div>
+            <p v-if="unmet > 0 && game.state!.month > 0" class="warn">
+                ⚠ {{ num(unmet) }} units of demand went unserved last month. See Supply.
+            </p>
+        </section>
+
+        <section v-if="pos.present && mode === 'share'">
+            <h3>Demand here, and why</h3>
+            <DemandWhy :region-id="def.id" />
+        </section>
+
+        <!-- Awareness: the two things Marketing moves -->
+        <section v-if="pos.present && mode === 'awareness'">
             <h3>Your position</h3>
             <div class="gauge">
                 <div class="gauge-line">
@@ -185,18 +230,39 @@ const news = computed(() =>
                     <em :style="{ left: plateau * 100 + '%' }"></em>
                 </span>
             </div>
-            <p class="muted small">The markers show where your Growth levels are taking this market.</p>
+            <p class="muted small">The markers show where your Marketing levels are taking this market.</p>
+            <p class="wom small">
+                💬
+                <template v-if="pos.owners >= 1">
+                    <b>{{ num(Math.round(pos.owners)) }}</b> owners here are spreading the word:
+                    <b>+{{ (pos.wordOfMouth * 100).toFixed(2) }}</b> points of awareness a month.
+                </template>
+                <template v-else
+                    >Word of mouth starts with your first buyers. Your web store is open to everyone.</template
+                >
+            </p>
+        </section>
+
+        <!-- Profit: what this region earns, and the price that drives it -->
+        <section v-if="pos.present && mode === 'profit'">
+            <h3>Profit here</h3>
             <div class="grid2">
+                <div class="stat">
+                    <label>Profit</label><b :class="{ neg: pos.profit < 0 }">{{ money(pos.profit) }}/mo</b>
+                </div>
+                <div class="stat">
+                    <label>Revenue</label><b>{{ money(pos.revenue) }}/mo</b>
+                </div>
                 <div class="stat">
                     <label>Units sold</label><b>{{ num(pos.units) }}/mo</b>
                 </div>
                 <div class="stat">
-                    <label>Profit</label><b :class="{ neg: pos.profit < 0 }">{{ money(pos.profit) }}/mo</b>
+                    <label>Office and sales network</label><b>{{ money(running) }}/mo</b>
                 </div>
             </div>
         </section>
 
-        <section v-if="pos.present">
+        <section v-if="pos.present && mode === 'supply'">
             <h3>Supply here</h3>
             <div class="grid2">
                 <div class="stat">
@@ -236,20 +302,25 @@ const news = computed(() =>
                     >Build a factory here (Operations), switch shipping on, or raise the price below.</template
                 >
             </p>
+            <SupplyChart v-if="game.state!.history.length" :region-id="def.id" :home="isHome" />
+            <p v-else class="muted small">
+                The supply and demand chart appears here once the first month has passed. Set a speed to start the
+                clock.
+            </p>
         </section>
 
-        <section>
+        <section v-if="!pos.present || mode === 'share' || mode === 'competition'">
             <h3>Who is winning here</h3>
             <div v-for="r in rows" :key="r.name" class="share-row">
                 <span class="dot" :style="{ background: r.color }"></span>
                 <span class="grow">{{ r.name }}</span>
-                <span v-if="r.price" class="muted">${{ r.price }}</span>
+                <span v-if="r.price && (mode === 'competition' || !pos.present)" class="muted">${{ r.price }}</span>
                 <span class="val">{{ pct(r.share, 1) }}</span>
                 <span class="meter"><i :style="{ width: r.share * 100 + '%', background: r.color }"></i></span>
             </div>
         </section>
 
-        <section v-if="pos.present">
+        <section v-if="pos.present && (mode === 'profit' || mode === 'competition')">
             <h3>Price here</h3>
             <div class="price">
                 <label for="region-price">
@@ -275,7 +346,7 @@ const news = computed(() =>
             <p class="muted small">Buyers here expect about ${{ refPrice }}: you are {{ versusBuyers }}.</p>
         </section>
 
-        <section>
+        <section v-if="!pos.present || mode === 'share'">
             <h3>News from {{ def.name }}</h3>
             <div v-for="(e, i) in news" :key="i" class="news static" :class="e.kind">
                 <b>{{ e.title }}</b>

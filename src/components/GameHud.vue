@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { MOODS, moodIndex } from '../engine/board';
+import { shareStanding } from '../engine/scoring';
 import { BAND_NAMES, SCRUTINY_KINDS } from '../engine/scrutiny';
 import { musicOn, toggleMusic } from '../services/music';
 import { scrutinyBand } from '../engine/tracks';
@@ -18,7 +19,11 @@ const worst = computed(() => {
     return { name: top.name, value: Math.round(p.value.scrutiny[top.id]), band, bandName: BAND_NAMES[band] };
 });
 const mood = computed(() => MOODS[moodIndex(game.state!.board.sentiment)]);
-const monthsLeft = computed(() => RULES.totalMonths - game.state!.month);
+const elapsed = computed(() => {
+    const m = game.state!.month;
+    return `Year ${Math.floor(m / 12) + 1} · month ${(m % 12) + 1}`;
+});
+const standing = computed(() => shareStanding(game.state!));
 const SPEEDS = [
     { v: 0, label: '⏸', aria: 'Pause' },
     { v: 1, label: '1×', aria: 'Normal speed' },
@@ -31,7 +36,7 @@ const SPEEDS = [
     <header class="hud">
         <div class="hud-kpis">
             <div class="kpi date">
-                <label>{{ monthsLeft }} months left</label>
+                <label>{{ elapsed }}</label>
                 <b>{{ dateLabel(game.state!.month) }}</b>
                 <span class="tick"><i :style="{ width: game.monthProgress * 100 + '%' }"></i></span>
             </div>
@@ -74,10 +79,14 @@ const SPEEDS = [
                     >${{ o.price.toFixed(2) }} <small>/ ${{ RULES.stock.target }}</small></b
                 >
             </button>
-            <div class="kpi">
-                <label>Global share</label>
-                <b>{{ pct(o.share, 1) }}</b>
-            </div>
+            <button
+                class="kpi share-kpi"
+                :title="`Your share of the world market: ${standing.label.toLowerCase()}. Open the breakdown by company.`"
+                @click="game.panel = 'share'"
+            >
+                <label>Global share ›</label>
+                <b :class="'tone-' + standing.tone">{{ pct(o.share, 1) }}</b>
+            </button>
         </div>
 
         <div class="hud-controls">

@@ -1,0 +1,43 @@
+{
+    "start": {
+        "cash": 4000000,
+        "shares": 16000000,
+        "sharePrice": 0.25,
+        "homeAwareness": 0,
+        "homeReach": 0,
+        "boardGraceMonths": 24,
+        "rivalHomeAwareness": 0.2,
+        "rivalHomeReach": 0.25,
+        "departmentFunds": {
+            "growth": 1200000,
+            "product": 500000,
+            "operations": 600000,
+            "governance": 300000
+        },
+        "fundStep": 100000
+    },
+    "end": {
+        "sharePriceFloor": 0.01,
+        "sharePriceFloorMonths": 6,
+        "rivalShareOfSales": 0.9,
+        "rivalShareFromMonth": 84,
+        "rivalShareMonths": 3,
+        "rivalShareWarning": 0.8,
+        "rivalShareWarningLeadMonths": 12
+    },
+    "organic": {
+        "webStoreReach": 0.05,
+        "wordOfMouthSpread": 0.1,
+        "ownerMonths": 36,
+        "unstaffedReachLoss": 0.05
+    },
+    "finance": {
+        "baseInterestRate": 0.15,
+        "perComplianceLevel": 0.01,
+        "perAuditLevel": 0.015,
+        "perYearInBusiness": 0.01,
+        "maturityYears": 4,
+        "minInterestRate": 0.05,
+        "loanRounding": 100000
+    }
+}

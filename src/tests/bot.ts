@@ -1,5 +1,15 @@
+import { hireCost, salaryOf, supportNeed, teamKeys, totalPayroll } from '../engine/staff';
+import { DEPT_IDS, freeCash } from '../engine/budget';
+import { RULES } from '../industries/consumer-electronics';
 import { COUNTRIES } from '../data/countries';
-import { initiativeBlocker, initiativeCost, actionPlan, initiativeDuration } from '../engine/initiatives';
+import {
+    actionPlan,
+    initiativeBlocker,
+    initiativeCost,
+    initiativeDuration,
+    NOBODY,
+    projectCrew
+} from '../engine/initiatives';
 import { presentMarkets } from '../engine/market';
 import { getPlayer } from '../engine/scoring';
 import { teamFor, trainCost } from '../engine/staff';
@@ -32,20 +42,28 @@ const TRACK_ORDER: InitiativeEffect[] = [
 export function botTurn(state: GameState, reserve = 600_000): GameState {
     let s = state;
     const attempt = (defId: InitiativeEffect, countryId?: string): boolean => {
-        // Hire when the only thing in the way is the size of the team.
-        for (let n = 0; n < 4; n++) {
-            const why = initiativeBlocker(getPlayer(s), defId, countryId);
-            // ...or when the team is so stretched that the work would take longer than planned.
-            const slow =
-                !why &&
-                initiativeDuration(getPlayer(s), defId, countryId) > actionPlan(getPlayer(s), defId, countryId).months;
-            if (!why?.includes('team of') && !slow) break;
-            // Only grow the payroll when profit can carry it and cash is not tight.
+        // Hire when the team is too small to do the work in its planned time: as many as the job
+        // needs, or as many as profit and cash can carry.
+        const first = initiativeBlocker(getPlayer(s), defId, countryId);
+        if ((!first || first.startsWith(NOBODY)) && defId !== 'line' && defId !== 'factory') {
             const now = getPlayer(s);
-            if (now.last.profit < 250_000 || now.cash < reserve + 400_000) break;
-            const r = applyCommand(s, { type: 'hire', team: teamFor(getPlayer(s), defId, countryId) });
-            if (!r.ok) break;
-            s = r.state;
+            const team = teamFor(now, defId, countryId);
+            const size = now.staff[team] ?? 0;
+            // Enough for one project at full speed; running several at once is allowed to be slower.
+            const want = projectCrew(now, defId, countryId) - size;
+            // Payroll is kept to a sensible share of sales once there are sales to speak of.
+            const lean = totalPayroll(now) < 0.14 * now.last.revenue;
+            const salary = salaryOf(now, team);
+            const perHead = hireCost(now, team, 1, 1) + 6 * salary;
+            // The first few people of a team come before profit: nothing happens without them.
+            const founding = size < RULES.staff.step ? RULES.staff.step - size : 0;
+            const byProfit = Math.floor(Math.max(0, now.last.profit - 100_000) / (2 * salary));
+            const byCash = Math.floor(Math.max(0, now.cash - reserve - 200_000) / perHead);
+            const people = Math.min(want, Math.max(founding, lean ? byProfit : 0), byCash);
+            if (people > 0) {
+                const r = applyCommand(s, { type: 'hire', team, people });
+                if (r.ok) s = r.state;
+            }
         }
         // Train the team when its skill is what stands in the way, on the same terms as hiring.
         const stuck = initiativeBlocker(getPlayer(s), defId, countryId);
@@ -78,16 +96,46 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
     const idle = idleCash(s, getPlayer(s));
     if (idle >= 1_000_000) s = applyCommand(s, { type: 'payDividend', amount: idle }).state;
 
+    // Until sales fill the funds, keep each department topped up from cash nobody else has a claim on.
+    for (const d of DEPT_IDS) {
+        const now = getPlayer(s);
+        if (now.funds[d] < 400_000 && freeCash(now) >= reserve + 400_000)
+            s = applyCommand(s, { type: 'moveFunds', dept: d, amount: 400_000 }).state;
+    }
+
+    // Keep every team big enough for what it has built: a team left short loses its levels.
+    for (const key of teamKeys(getPlayer(s))) {
+        const now = getPlayer(s);
+        const gap = supportNeed(now, key) - (now.staff[key] ?? 0);
+        if (gap > 0 && now.cash > reserve) {
+            const r = applyCommand(s, { type: 'hire', team: key, people: gap });
+            if (r.ok) s = r.state;
+        }
+    }
+
     const p = getPlayer(s);
-    // One big factory at home that ships everywhere, plus a local one wherever shipping has grown large.
-    if (p.last.unitsDemanded > p.capacity * 0.85) attempt('capacity', p.homeId);
+    // Capacity: run more shifts first, then add lines, then build another factory. Home ships to
+    // everyone; a region gets its own plant once enough is being shipped to it.
+    const grow = (r: string) => {
+        const m = getPlayer(s).markets[r];
+        if (!m.factories) return attempt('factory', r);
+        if (m.shifts < RULES.supply.shifts.max) {
+            const up = applyCommand(s, { type: 'setShifts', countryId: r, shifts: m.shifts + 1 });
+            if (up.ok) s = up.state;
+            return up.ok;
+        }
+        return attempt('line', r) || attempt('factory', r);
+    };
+    if (p.last.unitsDemanded > p.capacity * 0.85) grow(p.homeId);
     for (const r of presentMarkets(p)) {
         const m = p.markets[r];
-        if (r !== p.homeId && m.shipped > 6000 && m.shipped > m.capacity * 0.5) attempt('capacity', r);
+        if (r !== p.homeId && m.shipped > 4000 && m.shipped > m.capacity * 0.5) grow(r);
     }
     if (p.product.ageMonths > 24) attempt('nextgen');
     // Company-wide tracks: only keep buying while the business is making money.
-    if (p.last.profit > 0 || s.month < 3) {
+    // Before the first profit the company lives off its runway: keep building while there is cash for it.
+    const runway = p.cash > 1_500_000 && p.profitStreak === 0 && s.month < 30;
+    if (p.last.profit > 0 || runway) {
         // Regional tracks are bought region by region, biggest home first; the rest once for the company.
         const regions = presentMarkets(p);
         for (const id of TRACK_ORDER) {
@@ -96,7 +144,7 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
         }
     }
 
-    if (p.last.profit > 0 || s.month < 3) {
+    if (p.last.profit > 0) {
         for (const c of COUNTRIES) {
             if (!getPlayer(s).markets[c.id].present && attempt('entry', c.id)) break;
         }
@@ -106,7 +154,8 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
 
 export function runBot(seed: number, homeId = 'na', active = true): GameState {
     let s = createGame({ seed, homeId });
-    while (s.status === 'playing') {
+    // There is no time limit any more, so stop a game that never resolves.
+    while (s.status === 'playing' && s.month < 480) {
         if (active) s = botTurn(s);
         s = tick(s).state;
     }

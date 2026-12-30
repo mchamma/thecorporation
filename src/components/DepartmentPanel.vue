@@ -2,610 +2,940 @@
 import { computed, ref, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { COMBOS, DEPTS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
-import { creditLimit } from '../engine/finance';
+import { factoryWorkers, lineOutput, lineSlots, productivity, shiftBlocker, shiftWages } from '../engine/factory';
+import { creditLimit, loanOffer, regionUnitCost } from '../engine/finance';
 import {
-    capacityAddition,
+    actionPlan,
     initiativeBlocker,
     initiativeCost,
-    actionPlan,
     initiativeDuration,
+    NOBODY,
+    projectCrew,
     timesCompleted
 } from '../engine/initiatives';
-import { marketingCost, presentMarkets } from '../engine/market';
+import { effectiveAwareness, effectiveReach, marketingCost, presentMarkets } from '../engine/market';
 import { effectiveAppeal, lifecyclePhase } from '../engine/product';
 import { BAND_NAMES, SCRUTINY_KINDS, scrutinyPressure } from '../engine/scrutiny';
 import {
-    annualInterestRate,
-    collectionRate,
-    hasCombo,
-    isRegionalTrack,
-    isWealthy,
-    lvlAvg,
-    regionScale,
-    scrutinyBand,
-    sizeFactor
-} from '../engine/tracks';
-import { factoryUpkeep, regionUnitCost } from '../engine/finance';
-import {
+    HQ,
     hireBlocker,
     hireCost,
+    layOffBlocker,
+    projectEta,
     salaryOf,
+    severance,
     skillName,
     skillOf,
     SKILLS,
+    teamFor,
+    teamKey,
     teamPayroll,
+    teamProjects,
+    lapseIn,
+    levelCount,
+    nextToLapse,
+    supportNeed,
+    teamSize,
     TOP_SKILL,
     trainBlocker,
     trainCost,
-    trainingLeft,
-    HQ,
-    layOffBlocker,
-    severance,
-    projectEta,
-    teamProjects,
-    teamKey,
-    teamSize
+    trainingLeft
 } from '../engine/staff';
-import type { Dept, InitiativeEffect, PricePosition } from '../engine/types';
+import {
+    annualInterestRate,
+    hasCombo,
+    interestBreakdown,
+    isRegionalTrack,
+    isWealthy,
+    lvlAvg,
+    scrutinyBand
+} from '../engine/tracks';
+import type { ActiveInitiative, Dept, InitiativeEffect, PricePosition } from '../engine/types';
 import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
+import FactoryArt from './FactoryArt.vue';
+import MeetingArt from './MeetingArt.vue';
+import PhoneArt from './PhoneArt.vue';
+import ScalesArt from './ScalesArt.vue';
 import { money, num, pct } from '../utils/format';
 
-type NodeState = 'owned' | 'building' | 'ready' | 'blocked' | 'upcoming';
-interface Node {
-    /** Level index, 0-based. */
-    index: number;
-    state: NodeState;
+/**
+ * One screen for every department, always the same four parts:
+ *   tabs · a board of round tiles · an inspector for the tile in hand · a status bar.
+ * Everything a department can do is a tile. Tapping one fills the inspector, which holds the
+ * explanation, the price and the single action. Nothing is collapsed and nothing needs a hover.
+ */
+type TileState = 'owned' | 'building' | 'ready' | 'blocked' | 'upcoming' | 'info';
+interface Tile {
+    key: string;
+    icon: string;
+    badge: string;
+    state: TileState;
     progress: number;
+}
+interface Lane {
+    key: string;
+    name: string;
+    group: string;
+    tiles: Tile[];
+}
+interface Action {
+    label: string;
+    sub?: string;
+    primary?: boolean;
+    disabled?: boolean;
+    run: () => void;
+}
+interface Choice {
+    label: string;
+    sub?: string;
+    on: boolean;
+    run: () => void;
+}
+interface Inspector {
+    icon: string;
+    title: string;
+    name: string;
+    text: string;
+    facts: string[];
+    price: string;
+    status: string;
+    /** A running project: how far along it is (0 to 1) and whether it is moving. */
+    progress?: { done: number; stalled: boolean };
+    why: string;
+    actions: Action[];
+    choices: Choice[];
 }
 
 const props = defineProps<{ dept: Dept }>();
 const game = useGameStore();
 const p = computed(() => game.player!);
-const info = computed(() => DEPTS.find((d) => d.id === props.dept)!);
+const playing = computed(() => game.state?.status === 'playing');
 
-/**
- * Tabs: Growth, Operations and Governance are built region by region, factories included.
- * Product is one company-wide team with no tabs.
- */
-const tabs = computed(() => {
-    if (props.dept === 'product') return [];
-    const regions = presentMarkets(p.value).map((id) => ({ id, name: COUNTRY_BY_ID[id].name }));
-    return regions;
-});
-/** The tab in view: the one asked for, else the region selected on the map, else home. */
+// --- Where: the region this screen acts on ---
+const regions = computed(() =>
+    props.dept === 'product' ? [] : presentMarkets(p.value).map((id) => ({ id, name: COUNTRY_BY_ID[id].name }))
+);
 const region = computed(() => {
     if (props.dept === 'product') return HQ;
-    const ids = tabs.value.map((t) => t.id);
+    const ids = regions.value.map((t) => t.id);
     if (ids.includes(game.deptRegion)) return game.deptRegion;
     if (game.selectedCountryId && ids.includes(game.selectedCountryId)) return game.selectedCountryId;
     return p.value.homeId;
 });
-/** Region id passed to the engine for regional tracks; undefined on a company-wide tab. */
+/** Region id for the engine; undefined for the company-wide Product team. */
 const where = computed(() => (region.value === HQ ? undefined : region.value));
-const key = computed(() => teamKey(props.dept, region.value));
+const here = computed(() => where.value ?? p.value.homeId);
+const regionName = computed(() => (where.value ? COUNTRY_BY_ID[where.value].name : 'Company-wide'));
+const team = computed(() => teamKey(props.dept, region.value));
+/** The home region's screen also carries what is run for the whole company. */
+const atHome = computed(() => region.value === p.value.homeId);
+/** The region selected on the map, when the company does not sell there: this screen cannot be about it. */
+const notEntered = computed(() => {
+    const id = game.selectedCountryId;
+    if (props.dept === 'product' || !id || p.value.markets[id]?.present) return '';
+    return COUNTRY_BY_ID[id]?.name ?? '';
+});
+/** Product is run from headquarters, so its tab is only offered while the home region is in view. */
+const deptDef = computed(() => DEPTS.find((d) => d.id === props.dept)!);
 
-/** The team behind this tab: how many people, what they cost, and what the next level up needs. */
-const team = computed(() => {
-    const size = teamSize(p.value, key.value);
-    return {
-        size,
-        payroll: teamPayroll(p.value, key.value),
-        skill: skillOf(p.value, key.value),
-        skillName: skillName(skillOf(p.value, key.value)),
-        salary: salaryOf(p.value, key.value),
-        hireCost: hireCost(p.value, key.value),
-        severance: severance(p.value, key.value),
-        training: trainingLeft(p.value, key.value),
-        next: skillOf(p.value, key.value) < TOP_SKILL ? SKILLS[skillOf(p.value, key.value) + 1] : null,
-        trainCost: trainCost(p.value, key.value),
-        trainBlocker: trainBlocker(p.value, key.value),
-        running: teamProjects(p.value, key.value).length,
-        each: Math.floor(size / Math.max(1, teamProjects(p.value, key.value).length)),
-        hireBlocker: hireBlocker(p.value, key.value),
-        layOffBlocker: layOffBlocker(p.value, key.value),
-        overdrawn: p.value.funds[props.dept] < 0
-    };
+// --- The board ---
+const cmd = game.command;
+const SUPPLY_CHAIN = ['hubs', 'supply'];
+const POSITIONS: { id: PricePosition; name: string; sub: string; note: string }[] = [
+    { id: 'budget', name: 'Budget', sub: '−15%', note: 'More buyers, thin margin.' },
+    { id: 'standard', name: 'Standard', sub: 'At par', note: 'Priced at what local buyers expect.' },
+    { id: 'premium', name: 'Premium', sub: '+15%', note: 'Fewer buyers, fat margin.' }
+];
+
+function trackGroup(id: string, group?: string): string {
+    if (props.dept === 'operations') return SUPPLY_CHAIN.includes(id) ? 'Supply chain' : 'Manufacturing';
+    if (props.dept === 'governance') return 'Oversight';
+    if (props.dept === 'product') return 'Phone';
+    return group ?? '';
+}
+
+const lanes = computed<Lane[]>(() => {
+    const w = where.value;
+    const out: Lane[] = [];
+    const single = (key: string, name: string, group: string, icon: string, badge: string, state: TileState = 'info') =>
+        out.push({ key, name, group, tiles: [{ key, icon, badge, state, progress: 0 }] });
+    const building = (defId: InitiativeEffect) => p.value.active.find((a) => a.defId === defId && a.countryId === w);
+
+    if (props.dept === 'operations' && w) {
+        const m = p.value.markets[w];
+        for (const defId of ['factory', 'line'] as const) {
+            const a = building(defId);
+            out.push({
+                key: defId,
+                name: defId === 'factory' ? 'Factories' : 'Lines',
+                group: 'Factory',
+                tiles: [
+                    {
+                        key: defId,
+                        icon: TRACK_ICONS[defId] ?? '•',
+                        badge: `${defId === 'factory' ? m.factories : m.lines}`,
+                        state: a ? 'building' : initiativeBlocker(p.value, defId, w) ? 'blocked' : 'ready',
+                        progress: a ? 1 - a.work / a.total : 0
+                    }
+                ]
+            });
+        }
+        single('shifts', 'Shifts', 'Factory', '👷', `${m.shifts}`, m.lines ? 'ready' : 'blocked');
+    }
+
+    for (const def of TRACKS) {
+        if (def.dept !== props.dept) continue;
+        // Legal and Audit are bought once, from the home region's screen.
+        if (props.dept !== 'product' && !isRegionalTrack(def) && !atHome.value) continue;
+        if (def.id === 'emerging_ops' && w && isWealthy(COUNTRY_BY_ID[w])) continue;
+        const owned = timesCompleted(p.value, def.id, w);
+        const a = p.value.active.find(
+            (x) => x.defId === def.id && x.countryId === (isRegionalTrack(def) ? w : undefined)
+        );
+        const levels = def.levels ?? [];
+        const icons = LEVEL_ICONS[def.id] ?? [];
+        const tiles: Tile[] = [];
+        // A track starts as one tile; the next level appears once the one before it is under way.
+        const last = Math.min(levels.length - 1, owned + (a ? 1 : 0));
+        for (let i = 0; i <= last; i++) {
+            let state: TileState = 'upcoming';
+            if (i < owned) state = 'owned';
+            else if (i === owned && a) state = 'building';
+            else if (i === owned) state = initiativeBlocker(p.value, def.id, w) ? 'blocked' : 'ready';
+            tiles.push({
+                key: `${def.id}:${i}`,
+                icon: icons[i] ?? TRACK_ICONS[def.id] ?? '•',
+                badge: `${i + 1}`,
+                state,
+                progress: state === 'building' ? 1 - a!.work / a!.total : 0
+            });
+        }
+        out.push({ key: def.id, name: def.name, group: trackGroup(def.id, def.group), tiles });
+    }
+
+    if (props.dept === 'growth') single('price', 'Pricing', 'Company', '🏷️', '');
+    if (props.dept === 'product') single('rivals', 'Rival phones', 'Market', '📊', '');
+    if (props.dept === 'governance' && atHome.value) single('treasury', 'Treasury', 'Company', '🏦', '');
+
+    const size = teamSize(p.value, team.value);
+    const need = supportNeed(p.value, team.value);
+    single('team', 'Headcount', 'Team', '👥', size < need ? `${size}/${need}` : `${size}`);
+    const skill = skillOf(p.value, team.value);
+    const training = trainingLeft(p.value, team.value);
+    out.push({
+        key: 'skill',
+        name: 'Skill',
+        group: 'Team',
+        tiles: [
+            {
+                key: 'skill',
+                icon: '🎓',
+                badge: '★'.repeat(skill + 1),
+                state: training ? 'building' : 'info',
+                progress: training
+                    ? 1 - training / Math.max(1, SKILLS[Math.min(TOP_SKILL, skill + 1)].trainingMonths)
+                    : 0
+            }
+        ]
+    });
+
+    for (const c of COMBOS.filter((x) => x.dept === props.dept)) {
+        const on = hasCombo(p.value, c.id, w);
+        single(`combo:${c.id}`, c.name, 'Bonus', on ? '⭐' : '☆', '', on ? 'owned' : 'upcoming');
+    }
+    return out;
 });
 
-/**
- * The board: one chain of icons per track. A track starts as a single icon; the next level
- * only appears once the one before it has been started.
- */
-const board = computed(() => {
+/** Lanes under their headings, in the order the headings first appear. */
+const groups = computed(() => {
+    const order: string[] = [];
+    for (const l of lanes.value) if (!order.includes(l.group)) order.push(l.group);
+    return order.map((title) => ({ title, lanes: lanes.value.filter((l) => l.group === title) }));
+});
+
+const selected = ref('');
+watch(
+    () => [props.dept, region.value],
+    () => {
+        selected.value = '';
+        note.value = '';
+        paying.value = '';
+    }
+);
+/** Why the last tap could not be carried out, shown in the inspector. */
+const note = ref('');
+/** The factory or line the player has asked to build and is now choosing how to pay for. */
+const paying = ref<'' | 'factory' | 'line'>('');
+function pick(key: string) {
+    selected.value = key;
+    note.value = '';
+    paying.value = '';
+}
+
+// --- The inspector ---
+const blank = (icon: string, title: string): Inspector => ({
+    icon,
+    title,
+    name: '',
+    text: '',
+    facts: [],
+    price: '',
+    status: '',
+    why: '',
+    actions: [],
+    choices: []
+});
+
+function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
     const w = where.value;
-    // A regional tab lists the regional tracks; a company-wide tab the rest.
-    const defs = TRACKS.filter(
-        (t) =>
-            t.dept === props.dept &&
-            (props.dept === 'product' || isRegionalTrack(t) === !!w) &&
-            !(t.id === 'emerging_ops' && w && isWealthy(COUNTRY_BY_ID[w]))
-    );
-    if (props.dept === 'operations' && w) defs.push(INITIATIVE_BY_ID.capacity);
-    return defs.map((def) => {
-        const owned = timesCompleted(p.value, def.id, w);
-        const active = p.value.active.find(
-            (a) => a.defId === def.id && a.countryId === (isRegionalTrack(def) ? w : undefined)
+    const def = INITIATIVE_BY_ID[defId];
+    const lane = lanes.value.find((l) => l.key === defId);
+    const tile = lane?.tiles[index];
+    const level = def.levels![index];
+    const out = blank(tile?.icon ?? '•', `${def.name} · Level ${index + 1}`);
+    out.name = level.name;
+    out.text = level.desc ? `${level.desc} ${def.desc}` : def.desc;
+    const rate =
+        defId === 'online_ads' ? RULES.tracks.onlineUpkeep : defId === 'mass_media' ? RULES.tracks.massUpkeep : 0;
+    if (rate && w) out.facts.push(`Running cost ${money(Math.round(rate * COUNTRY_BY_ID[w].marketSize))}/mo`);
+    const kind = SCRUTINY_KINDS.find((k) => k.track === defId);
+    if (kind) out.facts.push(`Your average level across regions: ${lvlAvg(p.value, kind.track).toFixed(1)}`);
+    if (!tile) return out;
+    if (tile.state === 'owned') out.status = '✓ Owned';
+    else if (tile.state === 'building') {
+        const a = p.value.active.find(
+            (x) => x.defId === defId && x.countryId === (isRegionalTrack(def) ? w : undefined)
         );
-        const count = def.levels?.length ?? 1;
-        const nodes: Node[] = [];
-        if (def.levels) {
-            const last = Math.min(count - 1, owned + (active ? 1 : 0));
-            for (let i = 0; i <= last; i++) {
-                let state: NodeState;
-                if (i < owned) state = 'owned';
-                else if (i === owned && active) state = 'building';
-                else if (i === owned) state = initiativeBlocker(p.value, def.id, where.value) ? 'blocked' : 'ready';
-                else state = 'upcoming';
-                nodes.push({
-                    index: i,
-                    state,
-                    progress: state === 'building' ? 1 - active!.work / active!.total : 0
-                });
-            }
-        } else {
-            // Repeatable action (capacity): a single icon.
-            const state: NodeState = active
-                ? 'building'
-                : initiativeBlocker(p.value, def.id, where.value)
-                  ? 'blocked'
-                  : 'ready';
-            nodes.push({ index: 0, state, progress: active ? 1 - active.work / active.total : 0 });
+        out.status = `In progress · ${a ? etaText(projectEta(p.value, a)) : '?'}`;
+        if (a) out.progress = progressOf(a);
+    } else if (tile.state === 'upcoming') out.status = `Finish level ${index} first`;
+    else {
+        const plan = actionPlan(p.value, defId, w);
+        out.price = money(initiativeCost(p.value, defId, w));
+        out.facts.unshift(
+            `${plan.months} mo at full speed · needs ${/^[AEIOU]/.test(skillName(plan.skill)) ? 'an' : 'a'} ${skillName(plan.skill)} team`
+        );
+        out.why = initiativeBlocker(p.value, defId, w) ?? '';
+        const buy = () => cmd({ type: 'startInitiative', defId, countryId: w });
+        out.actions.push({ label: 'Buy', primary: true, disabled: !!out.why || !playing.value, run: buy });
+        if (!out.why || out.why.startsWith(NOBODY)) paceNote(out, defId, w, plan.months);
+        offerLoan(out, initiativeCost(p.value, defId, w), 'buy', buy);
+    }
+    return out;
+}
+
+/**
+ * When cash is the only thing in the way of a purchase, offer to borrow the difference: the button
+ * says how much, at what rate and what it adds to the monthly interest, then borrows and buys.
+ */
+function offerLoan(out: Inspector, cost: number, verb: string, purchase: () => unknown) {
+    if (out.why !== 'Not enough cash' || !playing.value) return;
+    const offer = loanOffer(p.value, game.state!.month, cost);
+    if (offer.refused) {
+        out.why = `Not enough cash. ${offer.refused}.`;
+        return;
+    }
+    out.why = `Not enough cash: you are ${money(cost - p.value.cash)} short. You can borrow it.`;
+    out.actions.push({
+        label: `Borrow ${money(offer.amount)} and ${verb}`,
+        sub: `${pct(offer.rate, 1)} a year · ${money(offer.monthly)}/mo interest`,
+        primary: true,
+        run: () => {
+            if (cmd({ type: 'loan', amount: offer.amount })) purchase();
         }
-        const icon = TRACK_ICONS[def.id] ?? '•';
-        return { def, icon, icons: LEVEL_ICONS[def.id] ?? [], owned, count, active, nodes };
+    });
+}
+
+function inspectBuild(defId: 'factory' | 'line'): Inspector {
+    const w = here.value;
+    const m = p.value.markets[w];
+    const F = RULES.supply;
+    const out = blank(TRACK_ICONS[defId] ?? '•', defId === 'factory' ? 'Factories' : 'Production lines');
+    if (defId === 'factory') {
+        out.name = `${m.factories} in ${regionName.value}`;
+        out.text = `A plant with ${F.factory.includedLines} production lines and room for ${F.factory.maxLines}. Each one costs more than the last.`;
+        out.facts.push(`Upkeep ${money(F.factory.upkeepPerMonth)}/mo each`);
+    } else {
+        out.name = `${m.lines} of ${lineSlots(p.value, w)}`;
+        out.text = `One more line in a factory that has room. A line makes ${num(lineOutput(p.value, w))} phones per shift.`;
+        out.facts.push(`Upkeep ${money(F.line.upkeepPerMonth)}/mo each`);
+    }
+    const a = p.value.active.find((x) => x.defId === defId && x.countryId === w);
+    if (a) {
+        out.status = `Building · ${etaText(projectEta(p.value, a))}`;
+        out.progress = progressOf(a);
+        return out;
+    }
+    out.price = money(initiativeCost(p.value, defId, w));
+    out.facts.unshift(`${initiativeDuration(p.value, defId, w)} mo to build`);
+    out.facts.push('Paid from cash or a loan, not from the Operations fund');
+    // Cash is settled on the next screen, so it is not a reason to stop here.
+    const blocker = initiativeBlocker(p.value, defId, w) ?? '';
+    out.why = blocker === 'Not enough cash' ? '' : blocker;
+    out.actions.push({
+        label: defId === 'factory' ? 'Build factory' : 'Add line',
+        sub: 'Choose how to pay',
+        primary: true,
+        disabled: !!out.why || !playing.value,
+        run: () => (paying.value = defId)
+    });
+    return out;
+}
+
+/**
+ * How to pay for a factory or line: from cash, or financed with a loan. Shown after the player asks
+ * to build, so it is always clear where the money comes from and what it leaves behind.
+ */
+function inspectPayment(defId: 'factory' | 'line'): Inspector {
+    const w = here.value;
+    const what = defId === 'factory' ? 'factory' : 'production line';
+    const cost = initiativeCost(p.value, defId, w);
+    const cash = p.value.cash;
+    const month = game.state!.month;
+    const rate = annualInterestRate(p.value, month);
+    const out = blank('🏦', `Pay for the ${what}`);
+    out.name = money(cost);
+    const build = () => {
+        if (cmd({ type: 'startInitiative', defId, countryId: w })) paying.value = '';
+    };
+    const financed = (amount: number) => () => {
+        if (cmd({ type: 'loan', amount })) build();
+    };
+    const terms = (amount: number) => `${pct(rate, 1)} a year · ${money(Math.round((amount * rate) / 12))}/mo interest`;
+    const room = Math.max(0, creditLimit(p.value) - p.value.debt);
+    out.facts.push(`Cash in the bank ${money(cash)}`);
+    out.facts.push(`Debt ${money(p.value.debt)} of a ${money(creditLimit(p.value))} credit line`);
+
+    if (cash >= cost) {
+        out.text = `You have the cash for this ${what}. Pay for it outright, or keep your cash and finance it with a loan.`;
+        out.actions.push({
+            label: 'Pay from cash',
+            sub: `Leaves ${money(cash - cost)} in the bank`,
+            primary: true,
+            run: build
+        });
+        const whole = loanOffer({ ...p.value, cash: 0 }, month, cost);
+        if (!whole.refused)
+            out.actions.push({
+                label: `Finance ${money(whole.amount)} with a loan`,
+                sub: terms(whole.amount),
+                run: financed(whole.amount)
+            });
+        else out.facts.push(`A loan for the full amount is not available: ${whole.refused.toLowerCase()}`);
+    } else {
+        const offer = loanOffer(p.value, month, cost);
+        out.text = `You are ${money(cost - cash)} short of the price. Do you want to finance the rest with a loan?`;
+        if (offer.refused) out.why = `${offer.refused} (${money(room)} left on your credit line).`;
+        else
+            out.actions.push({
+                label: `Yes, borrow ${money(offer.amount)} and build`,
+                sub: `${money(Math.max(0, cash))} from cash + loan at ${terms(offer.amount)}`,
+                primary: true,
+                run: financed(offer.amount)
+            });
+    }
+    out.actions.push({ label: 'Cancel', run: () => (paying.value = '') });
+    return out;
+}
+
+function inspectShifts(): Inspector {
+    const w = here.value;
+    const m = p.value.markets[w];
+    const out = blank('👷', 'Shifts');
+    out.name = `${m.shifts} of ${RULES.supply.shifts.max}`;
+    out.text =
+        'Every line in this region runs this many shifts. Adding one is immediate; later shifts cost more per worker.';
+    out.facts.push(`${num(factoryWorkers(p.value, w))} workers · ${money(shiftWages(p.value, w))}/mo in wages`);
+    out.why = note.value;
+    out.choices = Array.from({ length: RULES.supply.shifts.max }, (_, i) => i + 1).map((n) => ({
+        label: `${n}`,
+        sub: `${money(shiftWages(p.value, w, n))}/mo`,
+        on: n === m.shifts,
+        run: () => {
+            note.value = n === m.shifts ? '' : (shiftBlocker(p.value, w, n) ?? '');
+            if (!note.value && n !== m.shifts) cmd({ type: 'setShifts', countryId: w, shifts: n });
+        }
+    }));
+    return out;
+}
+
+/** Time left on a project; a team with nobody free makes no progress. */
+const progressOf = (a: ActiveInitiative) => ({
+    done: 1 - a.work / a.total,
+    stalled: !Number.isFinite(projectEta(p.value, a))
+});
+const etaText = (months: number) => (Number.isFinite(months) ? `${months} mo left` : 'stalled: nobody on the team');
+
+/** A hire button for an exact number of people; a refusal is explained under the buttons. */
+function hirePeople(out: Inspector, key: string, people: number, label: string, primary = false) {
+    const blocker = hireBlocker(p.value, key, 1, people);
+    out.actions.push({
+        label,
+        sub: money(hireCost(p.value, key, 1, people)),
+        primary,
+        disabled: !playing.value,
+        run: () => {
+            note.value = blocker ?? '';
+            if (!blocker) cmd({ type: 'hire', team: key, people });
+        }
+    });
+}
+
+/**
+ * How long a project would really take with the people the team has, and what hiring would buy.
+ * A bigger region makes a bigger job, so the full-speed crew grows with sales.
+ */
+function paceNote(out: Inspector, defId: InitiativeEffect, w: string | undefined, planned: number) {
+    const key = teamFor(p.value, defId, w);
+    const full = projectCrew(p.value, defId, w);
+    const size = teamSize(p.value, key);
+    const sharing = teamProjects(p.value, key).length + 1;
+    const months = initiativeDuration(p.value, defId, w);
+    if (months <= planned) return;
+    const split = sharing > 1 ? `, split between ${sharing} projects` : '';
+    out.status = Number.isFinite(months)
+        ? `Full speed needs ${full} people. This team has ${size}${split}: about ${months} mo instead of ${planned}.`
+        : `Full speed needs ${full} people.`;
+    hirePeople(out, key, full * sharing - size, `Hire ${full * sharing - size} for full speed`, size <= 0);
+    if (note.value) out.why = note.value;
+}
+
+function inspectTeam(): Inspector {
+    const key = team.value;
+    const size = teamSize(p.value, key);
+    const need = supportNeed(p.value, key);
+    const levels = levelCount(p.value, key);
+    const running = teamProjects(p.value, key).length;
+    const step = RULES.staff.step;
+    const out = blank('👥', `${regionName.value} team`);
+    out.name = `${size} ${size === 1 ? 'person' : 'people'}`;
+    out.text =
+        "People build this team's projects: the more of them, the sooner a project is done. What the team has built also needs people to keep it running, and more of them as sales here grow.";
+    out.facts.push(
+        levels
+            ? `${levels} ${levels === 1 ? 'level' : 'levels'} built: needs ${need} ${need === 1 ? 'person' : 'people'} to keep running`
+            : 'Nothing built yet, so nobody is needed to keep it running'
+    );
+    out.facts.push(running ? `${running} ${running === 1 ? 'project' : 'projects'} running` : 'No projects running');
+    out.facts.push(`Payroll ${money(teamPayroll(p.value, key))}/mo`);
+    const top = nextToLapse(p.value, key);
+    if (size < need && top)
+        out.status = `Short by ${need - size}: ${top.def.name} level ${top.held} will be lost in ${lapseIn(p.value, key)} mo`;
+    out.why = note.value;
+    if (size < need) hirePeople(out, key, need - size, `Hire ${need - size} to keep it`, true);
+    hirePeople(out, key, step, `Hire ${step}`, size >= need);
+    if (size >= 20 || need >= 20) hirePeople(out, key, step * 5, `Hire ${step * 5}`);
+    const going = Math.min(step, size);
+    const lb = layOffBlocker(p.value, key, 1, Math.max(1, going));
+    out.actions.push({
+        label: `Lay off ${Math.max(1, going)}`,
+        sub: `${money(severance(p.value, key, 1, going))} severance`,
+        disabled: !playing.value || size <= 0,
+        run: () => {
+            note.value = lb ?? '';
+            if (!lb) cmd({ type: 'layOff', team: key, people: going });
+        }
+    });
+    return out;
+}
+
+function inspectSkill(): Inspector {
+    const key = team.value;
+    const skill = skillOf(p.value, key);
+    const out = blank('🎓', `${regionName.value} team skill`);
+    out.name = `${'★'.repeat(skill + 1)} ${skillName(skill)}`;
+    out.text = `Skill decides which levels this team can build: ${SKILLS.map((k, i) => `${k.name} level ${i + 1}`).join(', ')}.`;
+    out.facts.push(`${money(salaryOf(p.value, key))} per person a month`);
+    const left = trainingLeft(p.value, key);
+    const next = skill < TOP_SKILL ? SKILLS[skill + 1] : null;
+    if (left && next) {
+        out.status = `Training to ${next.name} · ${left} mo left`;
+        out.progress = { done: 1 - left / Math.max(1, next.trainingMonths), stalled: false };
+    } else if (!next) out.status = '✓ Top skill';
+    else {
+        out.price = money(trainCost(p.value, key));
+        out.facts.unshift(`${next.trainingMonths} mo · then ${money(next.salaryPerMonth)} per person a month`);
+        out.why = trainBlocker(p.value, key) ?? '';
+        out.actions.push({
+            label: `Train to ${next.name}`,
+            primary: true,
+            disabled: !!out.why || !playing.value,
+            run: () => cmd({ type: 'train', team: key })
+        });
+    }
+    return out;
+}
+
+function inspectPrice(): Inspector {
+    const now = POSITIONS.find((x) => x.id === p.value.pricePosition)!;
+    const out = blank('🏷️', 'Price positioning');
+    out.name = now.name;
+    out.text = `${now.note} Applies in every region; fine-tune a region's price from its panel on the map.`;
+    out.facts.push(`Advertising ${money(marketingCost(p.value))}/mo`);
+    out.choices = POSITIONS.map((x) => ({
+        label: x.name,
+        sub: x.sub,
+        on: x.id === now.id,
+        run: () => cmd({ type: 'setPricePosition', position: x.id })
+    }));
+    return out;
+}
+
+function inspectTreasury(): Inspector {
+    const limit = creditLimit(p.value);
+    const out = blank('🏦', 'Treasury');
+    out.name = `Debt ${money(p.value.debt)} of ${money(limit)}`;
+    const month = game.state!.month;
+    out.text = `Borrow against your credit line at ${pct(annualInterestRate(p.value, month), 1)} a year. The limit grows with revenue; the rate falls with Compliance, Audit and years in business.`;
+    out.facts.push(`Rate: ${interestBreakdown(p.value, month)}`);
+    if (p.value.debt > 0)
+        out.facts.push(`Interest ${money(Math.round((p.value.debt * annualInterestRate(p.value, month)) / 12))}/mo`);
+    out.facts.push(`Cash ${money(p.value.cash)}`, `Owed by customers ${money(p.value.receivables)}`);
+    out.actions.push({
+        label: `Borrow ${money(RULES.loanStep)}`,
+        primary: true,
+        disabled: p.value.debt + RULES.loanStep > limit || !playing.value,
+        run: () => cmd({ type: 'loan', amount: RULES.loanStep })
+    });
+    out.actions.push({
+        label: `Repay ${money(Math.min(RULES.loanStep, p.value.debt))}`,
+        disabled: p.value.debt <= 0 || p.value.cash <= 0 || !playing.value,
+        run: () => cmd({ type: 'repay', amount: RULES.loanStep })
+    });
+    return out;
+}
+
+function inspectRivals(): Inspector {
+    const out = blank('📊', 'Phones on the market');
+    out.name = `Yours: generation ${p.value.product.generation}, appeal ${effectiveAppeal(p.value.product).toFixed(0)}`;
+    out.text = `Your phone is ${Math.round(p.value.product.ageMonths)} months old (${lifecyclePhase(p.value.product.ageMonths)}). Appeal fades with age until the next generation.`;
+    for (const r of game.state!.companies) {
+        if (r.isPlayer || r.bankrupt) continue;
+        out.facts.push(
+            `${r.name}: generation ${r.product.generation}, appeal ${effectiveAppeal(r.product).toFixed(0)}`
+        );
+    }
+    return out;
+}
+
+function inspectCombo(id: string): Inspector {
+    const c = COMBOS.find((x) => x.id === id)!;
+    const on = hasCombo(p.value, c.id, where.value);
+    const out = blank(on ? '⭐' : '☆', 'Bonus');
+    out.name = c.name;
+    out.text = c.desc;
+    out.status = on ? '✓ Active' : `Needs ${c.needs.map(([t, l]) => `${INITIATIVE_BY_ID[t].name} ${l}`).join(' + ')}`;
+    return out;
+}
+
+const inspector = computed<Inspector | null>(() => {
+    const key = selected.value;
+    if (!key || !lanes.value.some((l) => l.tiles.some((t) => t.key === key))) return null;
+    if (key === 'factory' || key === 'line') return paying.value === key ? inspectPayment(key) : inspectBuild(key);
+    if (key === 'shifts') return inspectShifts();
+    if (key === 'team') return inspectTeam();
+    if (key === 'skill') return inspectSkill();
+    if (key === 'price') return inspectPrice();
+    if (key === 'treasury') return inspectTreasury();
+    if (key === 'rivals') return inspectRivals();
+    if (key.startsWith('combo:')) return inspectCombo(key.slice(6));
+    const [id, index] = key.split(':');
+    return inspectTrack(id as InitiativeEffect, Number(index));
+});
+
+// --- The status bar: the budget and the three things this department moves ---
+interface Meter {
+    label: string;
+    value: string;
+    fill: number;
+    tone: '' | 'warn' | 'bad';
+}
+const meters = computed<Meter[]>(() => {
+    const m = p.value.markets[here.value];
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
+    if (props.dept === 'growth')
+        return [
+            { label: 'Awareness', value: pct(m.awareness), fill: clamp(m.awareness), tone: '' },
+            { label: 'Reach', value: pct(m.reach), fill: clamp(m.reach), tone: '' },
+            { label: 'Share here', value: pct(m.share, 1), fill: clamp(m.share * 2), tone: '' }
+        ];
+    if (props.dept === 'product') {
+        const appeal = effectiveAppeal(p.value.product);
+        const age = Math.round(p.value.product.ageMonths);
+        return [
+            { label: 'Appeal', value: appeal.toFixed(0), fill: clamp(appeal / 100), tone: '' },
+            {
+                label: 'Phone age',
+                value: `${age} mo`,
+                fill: clamp(age / 48),
+                tone: age > 36 ? 'bad' : age > 24 ? 'warn' : ''
+            },
+            {
+                label: 'Generation',
+                value: `${p.value.product.generation}`,
+                fill: clamp(p.value.product.generation / 4),
+                tone: ''
+            }
+        ];
+    }
+    if (props.dept === 'operations') {
+        const demand = Math.floor(m.demand);
+        const met = demand ? m.units / demand : 1;
+        const prod = productivity(p.value, here.value);
+        return [
+            {
+                label: 'Capacity',
+                value: `${num(m.capacity)}/mo`,
+                fill: clamp(demand ? m.capacity / demand : 1),
+                tone: ''
+            },
+            {
+                label: 'Demand met',
+                value: pct(met),
+                fill: clamp(met),
+                tone: met < 0.6 ? 'bad' : met < 0.95 ? 'warn' : ''
+            },
+            {
+                label: 'Unit cost',
+                value: `$${regionUnitCost(game.state!, p.value, here.value)}`,
+                fill: clamp(prod.automation + prod.skill + 0.05),
+                tone: ''
+            }
+        ];
+    }
+    return SCRUTINY_KINDS.map((k) => {
+        const value = Math.round(p.value.scrutiny[k.id]);
+        const band = scrutinyBand(p.value, k.id);
+        const target = scrutinyPressure(game.state!, p.value, k.id);
+        return {
+            label: k.name,
+            value: `${value} ${BAND_NAMES[band]}${target > value + 1 ? ' ▲' : target < value - 1 ? ' ▼' : ''}`,
+            fill: clamp(value / 100),
+            tone: band >= 2 ? 'bad' : band === 1 ? 'warn' : ''
+        } as Meter;
     });
 });
 
-const selected = ref<{ id: InitiativeEffect; index: number } | null>(null);
-watch(
-    () => [props.dept, region.value],
-    () => (selected.value = null)
-);
-
-/** Everything the detail card needs about the selected icon. */
-const detail = computed(() => {
-    const sel = selected.value;
-    const lane = sel && board.value.find((l) => l.def.id === sel.id);
-    const node = lane?.nodes.find((n) => n.index === sel!.index);
-    if (!sel || !lane || !node) return null;
-    const def = lane.def;
-    const level = def.levels?.[node.index];
-    const isNext = node.state === 'ready' || node.state === 'blocked';
-    const rate =
-        def.id === 'online_ads' ? RULES.tracks.onlineUpkeep : def.id === 'mass_media' ? RULES.tracks.massUpkeep : 0;
-    return {
-        def,
-        node,
-        icon: lane.icons[node.index] ?? lane.icon,
-        title: level ? `${def.name} · Level ${node.index + 1}` : def.name,
-        name: level?.name ?? '',
-        text: level?.desc ? `${level.desc} ${def.desc}` : def.desc,
-        extra:
-            def.id === 'capacity'
-                ? `+${num(capacityAddition(p.value, where.value))} units a month in this region.`
-                : '',
-        cost: isNext
-            ? initiativeCost(p.value, def.id, where.value)
-            : level
-              ? Math.round(
-                    (level.cost *
-                        (isRegionalTrack(def) && where.value ? regionScale(where.value) : sizeFactor(p.value))) /
-                        1000
-                ) * 1000
-              : 0,
-        months: isNext ? initiativeDuration(p.value, def.id, where.value) : (level?.duration ?? def.duration),
-        blocker: node.state === 'blocked' ? initiativeBlocker(p.value, def.id, where.value) : '',
-        monthsLeft: lane.active ? projectEta(p.value, lane.active) : 0,
-        people: isNext ? actionPlan(p.value, def.id, where.value).people : (level?.people ?? def.people),
-        planned: isNext ? actionPlan(p.value, def.id, where.value).months : (level?.duration ?? def.duration),
-        slows: isNext ? team.value.running : 0,
-        skillName: skillName(isNext ? actionPlan(p.value, def.id, where.value).skill : (level?.skill ?? def.skill)),
-        upkeep: where.value ? Math.round(rate * COUNTRY_BY_ID[where.value].marketSize) : 0,
-        times: def.levels ? 0 : lane.owned
-    };
+// --- The picture shown while nothing is selected ---
+/** Phones move in or out of this region: it is supplied from home, or it is home and supplies others. */
+const trucks = computed(() => {
+    const m = p.value.markets[here.value];
+    if (here.value !== p.value.homeId) return m.transfer || m.shipped > 0;
+    return presentMarkets(p.value).some((r) => r !== p.value.homeId && p.value.markets[r].transfer);
 });
-
-function pick(id: InitiativeEffect, index: number) {
-    selected.value = { id, index };
-}
-
-function buy() {
-    if (detail.value) game.command({ type: 'startInitiative', defId: detail.value.def.id, countryId: where.value });
-}
-
-/** Scrutiny meters: where each stands, where it is heading and what it is doing to the company. */
-const scrutiny = computed(() =>
-    SCRUTINY_KINDS.map((k) => {
-        const value = Math.round(p.value.scrutiny[k.id]);
-        const target = scrutinyPressure(game.state!, p.value, k.id);
+const worstScrutiny = computed(() => {
+    const top = [...SCRUTINY_KINDS].sort((a, b) => p.value.scrutiny[b.id] - p.value.scrutiny[a.id])[0];
+    return { value: p.value.scrutiny[top.id], band: scrutinyBand(p.value, top.id) };
+});
+/** Two or three figures under the picture: label, value and an optional colour class. */
+const artFacts = computed((): [string, string, string?][] => {
+    const m = p.value.markets[here.value];
+    if (props.dept === 'growth')
+        return [
+            ['Team', `${teamSize(p.value, team.value)} people`],
+            ['Awareness', pct(effectiveAwareness(p.value, here.value))],
+            ['Reach', pct(effectiveReach(p.value, here.value))]
+        ];
+    if (props.dept === 'operations')
+        return [
+            ['Lines', `${m.lines} of ${lineSlots(p.value, here.value)}`],
+            ['Shifts', `${m.shifts}`],
+            ['Capacity', `${num(m.capacity)}/mo`],
+            ['In stock', num(m.inventory)]
+        ];
+    return SCRUTINY_KINDS.map((k) => {
         const band = scrutinyBand(p.value, k.id);
-        return {
-            ...k,
-            value,
-            target,
-            band,
-            bandName: BAND_NAMES[band],
-            trend: target > value + 1 ? '▲' : target < value - 1 ? '▼' : '•',
-            effect: band === 3 ? k.crisis : band === 2 ? k.action : band === 1 ? 'Fines possible' : 'No penalty',
-            level: lvlAvg(p.value, k.track).toFixed(1).replace('.0', ''),
-            trackName: INITIATIVE_BY_ID[k.track].name
-        };
-    })
-);
-const combos = computed(() =>
-    COMBOS.filter((c) => c.dept === props.dept).map((c) => ({
-        ...c,
-        active: hasCombo(p.value, c.id, where.value),
-        needsText: c.needs.map(([t, level]) => `${INITIATIVE_BY_ID[t].name} ${level}`).join(' + ')
-    }))
-);
-const levelsOwned = computed(() => board.value.reduce((sum, l) => sum + (l.def.levels ? l.owned : 0), 0));
-const levelsTotal = computed(() => board.value.reduce((sum, l) => sum + (l.def.levels?.length ?? 0), 0));
-const regionName = computed(() => (where.value ? COUNTRY_BY_ID[where.value].name : ''));
-const costUp = computed(() => Math.round((sizeFactor(p.value) - 1) * 100));
-
-const POSITIONS: { id: PricePosition; name: string; note: string }[] = [
-    { id: 'budget', name: 'Budget', note: '15% below what buyers expect. More buyers, thin margin.' },
-    { id: 'standard', name: 'Standard', note: 'Priced at what local buyers expect.' },
-    { id: 'premium', name: 'Premium', note: '15% above expectations. Fewer buyers, fat margin.' }
-];
-const position = computed(() => POSITIONS.find((x) => x.id === p.value.pricePosition)!);
-
-/** The factory behind the region tab in view. */
-const factory = computed(() => {
-    const id = where.value ?? p.value.homeId;
-    const m = p.value.markets[id];
-    return {
-        ...m,
-        home: id === p.value.homeId,
-        used: m.capacity ? m.produced / m.capacity : 0,
-        unitCost: regionUnitCost(game.state!, p.value, id),
-        upkeep: factoryUpkeep(p.value, id),
-        short: Math.max(0, Math.floor(m.demand) - m.units)
-    };
+        return [k.name, `${Math.round(p.value.scrutiny[k.id])} ${BAND_NAMES[band]}`, 'band' + band];
+    });
 });
-const limit = computed(() => creditLimit(p.value));
-const rivals = computed(() => game.state!.companies.filter((c) => !c.isPlayer && !c.bankrupt));
+
+/** The one line that needs saying before anything else, if any. */
+const alert = computed(() => {
+    if (p.value.funds[props.dept] < 0)
+        return `This department's fund is overdrawn by ${money(-p.value.funds[props.dept])}. Nothing can be bought until it recovers.`;
+    const need = supportNeed(p.value, team.value);
+    const have = teamSize(p.value, team.value);
+    const top = nextToLapse(p.value, team.value);
+    if (have < need && top)
+        return `This team cannot support what it has built: ${have} of the ${need} people needed. ${top.def.name} level ${top.held} will be lost in ${lapseIn(p.value, team.value)} mo. Hire under Headcount.`;
+    if (props.dept === 'growth' && p.value.marketingPaused)
+        return 'The Marketing fund cannot cover advertising, so awareness is fading.';
+    return '';
+});
 </script>
 
 <template>
-    <div class="modal-back" @click.self="game.panel = null">
-        <div class="modal wide" role="dialog" :aria-label="info.name">
-            <header>
+    <div class="dept-screen" role="dialog" :aria-label="DEPTS.find((d) => d.id === dept)!.name">
+        <header class="dept-title">
+            <span class="ico">{{ deptDef.icon }}</span>
+            <div>
                 <h2>
-                    {{ info.icon }} {{ info.name }}
-                    <span class="muted small"> · {{ levelsOwned }} of {{ levelsTotal }} levels</span>
+                    {{ deptDef.name }}<span v-if="where" class="where"> · {{ regionName }}</span>
                 </h2>
-                <button class="btn icon" aria-label="Close" @click="game.panel = null">✕</button>
-            </header>
-
-            <div v-if="tabs.length" class="region-tabs" role="tablist" aria-label="Region">
-                <button
-                    v-for="t in tabs"
-                    :key="t.id"
-                    role="tab"
-                    :aria-selected="t.id === region"
-                    :class="{ on: t.id === region }"
-                    @click="game.deptRegion = t.id"
-                >
-                    {{ t.name }}
-                </button>
+                <div v-if="notEntered" class="elsewhere">
+                    You do not sell in {{ notEntered }} yet, so this is {{ regionName }}. Enter {{ notEntered }} from
+                    its panel on the map.
+                </div>
+                <div v-else-if="dept === 'governance' && !atHome" class="muted hq-note">
+                    Compliance is built here. Legal, Audit and Treasury are run from
+                    {{ COUNTRY_BY_ID[p.homeId].name }}.
+                </div>
+                <div v-else class="muted small">{{ deptDef.blurb }}</div>
             </div>
+            <span v-if="game.speed > 0" class="held">⏸ Time paused while this is open</span>
+            <button class="close" aria-label="Close" @click="game.panel = null">✕</button>
+        </header>
 
-            <div class="budget-strip">
-                <span>
-                    Budget: <b :class="{ neg: p.funds[dept] < 0 }">{{ money(p.funds[dept]) }}</b> available ·
-                    {{ Math.round(p.budgetShare[dept] * 100) }}% of gross margin
-                </span>
-                <button class="link" @click="game.panel = 'budget'">Adjust budgets</button>
-            </div>
-
-            <div class="team-strip">
-                <span>
-                    👥 {{ regionName || 'Company-wide' }} team: <b>{{ team.size }}</b> people ·
-                    <b class="skill" :class="`s${team.skill}`"
-                        >{{ '★'.repeat(team.skill + 1)
-                        }}<span class="dim">{{ '★'.repeat(TOP_SKILL - team.skill) }}</span> {{ team.skillName }}</b
-                    >
-                    <template v-if="team.training && team.next">
-                        (training to {{ team.next.name }}, {{ team.training }} mo left)</template
-                    >
-                    · payroll
-                    <b>{{ money(team.payroll) }}/mo</b> ·
-                    <template v-if="team.running">
-                        {{ team.running }} {{ team.running === 1 ? 'project' : 'projects' }} running<template
-                            v-if="team.running > 1"
-                            >, {{ team.each }} people on each</template
-                        >
-                    </template>
-                    <template v-else>idle</template>
-                </span>
-                <span class="team-buttons">
-                    <button
-                        v-if="team.next && !team.training"
-                        class="btn small"
-                        :disabled="!!team.trainBlocker"
-                        :title="
-                            team.trainBlocker ??
-                            `Takes ${team.next.trainingMonths} months. Unlocks level ${team.skill + 2}. Pay then rises from ${money(team.salary)} to ${money(team.next.salaryPerMonth)} per person a month`
-                        "
-                        @click="game.command({ type: 'train', team: key })"
-                    >
-                        Train to {{ team.next.name }} ({{ money(team.trainCost) }})
-                    </button>
-                    <button
-                        class="btn small"
-                        :disabled="!!team.hireBlocker"
-                        :title="
-                            team.hireBlocker ??
-                            `Recruiting costs ${money(team.hireCost)} from this fund, then ${money(RULES.staff.step * team.salary)}/mo more payroll`
-                        "
-                        @click="game.command({ type: 'hire', team: key })"
-                    >
-                        Hire {{ RULES.staff.step }} ({{ money(team.hireCost) }})
-                    </button>
-                    <button
-                        class="btn small"
-                        :disabled="!!team.layOffBlocker"
-                        :title="
-                            team.layOffBlocker ??
-                            `Severance ${money(team.severance)} in cash, and the board will not like it`
-                        "
-                        @click="game.command({ type: 'layOff', team: key })"
-                    >
-                        Lay off {{ RULES.staff.step }}
-                    </button>
-                </span>
-            </div>
-            <p class="muted small team-note">
-                <b>Skill</b> decides which levels this team can build:
-                {{ SKILLS.map((k, i) => `${k.name} level ${i + 1}`).join(', ') }}. <b>Headcount</b> decides how fast:
-                every action is planned for a crew and a time. More people than planned finish it sooner (up to
-                {{ RULES.staff.maxSpeed }}× as fast). Projects running side by side share the team equally, up to
-                {{ RULES.staff.maxParallel }} at once.
-            </p>
-            <p v-if="team.overdrawn" class="warn">
-                ⚠ This department's fund is overdrawn by {{ money(-p.funds[dept]) }}: its share of gross margin does not
-                cover the payroll of all its teams. Nothing new can be bought here until the fund recovers. Raise its
-                budget share or shrink the team.
-            </p>
-
-            <p v-if="dept === 'growth' && p.marketingPaused" class="warn">
-                ⚠ The Growth fund cannot cover advertising upkeep ({{ money(marketingCost(p)) }}/mo), so advertising is
-                on hold and awareness is fading. Give Growth a bigger share of gross margin.
-            </p>
-
-            <div v-if="dept === 'governance'" class="card scrutiny">
-                <h3>Scrutiny</h3>
-                <div v-for="s in scrutiny" :key="s.id" class="scrutiny-row" :class="'band' + s.band">
-                    <div class="scrutiny-head">
-                        <span
-                            ><b>{{ s.icon }} {{ s.name }}</b>
-                            <span class="muted small">
-                                · held down by {{ s.trackName }} (average level {{ s.level }} across your regions)</span
-                            ></span
-                        >
-                        <b
-                            >{{ s.value }} <span class="band-name">{{ s.bandName }}</span></b
-                        >
-                    </div>
-                    <div class="scrutiny-bar" :title="`Heading to ${s.target}`">
-                        <i :style="{ width: s.value + '%' }"></i>
-                        <span class="tick" style="left: 30%"></span>
-                        <span class="tick" style="left: 60%"></span>
-                        <span class="tick" style="left: 90%"></span>
-                        <span class="target" :style="{ left: s.target + '%' }"></span>
-                    </div>
-                    <div class="muted small">
-                        {{ s.trend }} heading to {{ s.target }} · {{ s.effect }}. {{ s.driver }}
-                    </div>
-                </div>
-                <p class="muted small">
-                    30+ lawsuits and investigations become possible · 60+ a standing penalty · 90+ a harsher one. Each
-                    level of the matching track cuts the pressure by 25%, averaged across the regions you sell in.
-                </p>
-            </div>
-
-            <div class="board" role="list">
-                <div v-for="lane in board" :key="lane.def.id" class="lane" role="listitem">
-                    <div class="chain">
-                        <button
-                            v-for="n in lane.nodes"
-                            :key="n.index"
-                            class="node"
-                            :class="[n.state, { sel: selected?.id === lane.def.id && selected?.index === n.index }]"
-                            :style="{ '--p': n.progress }"
-                            :aria-label="`${lane.def.name}${lane.def.levels ? ` level ${n.index + 1}` : ''}: ${n.state}`"
-                            @click="pick(lane.def.id, n.index)"
-                        >
-                            <span class="ico">{{ lane.icons[n.index] ?? lane.icon }}</span>
-                            <span v-if="lane.def.levels" class="num">{{ n.index + 1 }}</span>
-                            <span v-else-if="lane.owned" class="num">×{{ lane.owned }}</span>
-                        </button>
-                    </div>
-                    <div class="lane-name">{{ lane.def.name }}</div>
-                </div>
-            </div>
-
-            <div v-if="detail" class="detail card">
-                <div class="detail-ico">{{ detail.icon }}</div>
-                <div class="detail-main">
-                    <div class="muted small">{{ detail.title }}</div>
-                    <b v-if="detail.name">{{ detail.name }}</b>
-                    <div class="detail-text">
-                        {{ detail.text }} {{ detail.extra }}
-                        <template v-if="detail.upkeep">
-                            Running cost: {{ money(detail.upkeep) }}/mo per level in this region.
-                        </template>
-                    </div>
-                    <div class="detail-meta">
-                        <template v-if="detail.node.state === 'owned'">✓ Owned</template>
-                        <template v-else-if="detail.node.state === 'building'">
-                            In progress — {{ detail.monthsLeft }} mo left
-                        </template>
-                        <template v-else>
-                            {{ money(detail.cost) }} · {{ detail.skillName }} team · planned for
-                            {{ detail.people }} people × {{ detail.planned }} mo
-                            <b v-if="detail.node.state !== 'upcoming'"> · {{ detail.months }} mo with this team</b>
-                            <template v-if="detail.slows && detail.node.state === 'ready'">
-                                (shared with {{ detail.slows }} running, which will slow down)</template
-                            >
-                            <span v-if="detail.node.state === 'upcoming'" class="why">
-                                · Finish level {{ detail.node.index }} first
-                            </span>
-                            <span v-else-if="detail.blocker" class="why">· {{ detail.blocker }}</span>
-                        </template>
-                    </div>
-                </div>
-                <button
-                    v-if="detail.node.state === 'ready' || detail.node.state === 'blocked'"
-                    class="btn primary"
-                    :disabled="detail.node.state === 'blocked' || game.state?.status !== 'playing'"
-                    @click="buy"
-                >
-                    {{ detail.def.levels ? 'Buy' : 'Start' }}
-                </button>
-            </div>
-            <p v-else class="detail-hint muted">
-                Pick an icon to see what it does. Buying a level reveals the next one.
-            </p>
-
-            <div v-if="combos.length" class="combos">
-                <span v-for="c in combos" :key="c.id" class="combo" :class="{ on: c.active }">
-                    <b>{{ c.active ? '★' : '☆' }} {{ c.name }}</b>
-                    <span class="muted small"> {{ c.desc }} {{ c.active ? 'Active.' : `Needs ${c.needsText}.` }} </span>
-                </span>
-            </div>
-
-            <details v-if="dept === 'growth'" class="more">
-                <summary>
-                    Price positioning · {{ position.name }} · advertising {{ money(marketingCost(p)) }}/mo
-                </summary>
-                <div class="options">
-                    <button
-                        v-for="x in POSITIONS"
-                        :key="x.id"
-                        :class="{ on: p.pricePosition === x.id }"
-                        @click="game.command({ type: 'setPricePosition', position: x.id })"
-                    >
-                        <b>{{ x.name }}</b>
-                        <span>{{ x.id === 'budget' ? '−15%' : x.id === 'premium' ? '+15%' : 'At par' }}</span>
-                    </button>
-                </div>
-                <p class="muted small">
-                    {{ position.note }} Prices scale to each country's purchasing power; unit cost is ${{ p.unitCost }}.
-                    Advertising upkeep is paid from this budget. Enter new markets by clicking a region on the map.
-                </p>
-            </details>
-
-            <details v-if="dept === 'product'" class="more">
-                <summary>
-                    Generation {{ p.product.generation }} · {{ lifecyclePhase(p.product.ageMonths) }} · appeal
-                    {{ effectiveAppeal(p.product).toFixed(0) }}
-                </summary>
-                <div class="grid2">
-                    <div class="stat">
-                        <label>Age</label><b>{{ p.product.ageMonths }} months</b>
-                    </div>
-                    <div class="stat">
-                        <label>Base appeal now</label><b>{{ effectiveAppeal(p.product).toFixed(0) }} / 100</b>
-                    </div>
-                    <div v-for="r in rivals" :key="r.id" class="stat">
-                        <label>{{ r.name }}</label><b
-                            >Gen {{ r.product.generation }} · appeal {{ effectiveAppeal(r.product).toFixed(0) }}</b
-                        >
-                    </div>
-                </div>
-            </details>
-
-            <details v-if="dept === 'operations'" class="more" open>
-                <summary>
-                    {{ regionName }} factory ·
-                    <template v-if="factory.capacity">
-                        {{ num(factory.capacity) }} units/mo · {{ pct(factory.used) }} used
-                    </template>
-                    <template v-else>none yet</template>
-                    · unit cost ${{ factory.unitCost }}
-                </summary>
-                <div class="grid2">
-                    <div class="stat">
-                        <label>Made here last month</label><b>{{ num(factory.produced) }} units</b>
-                    </div>
-                    <div class="stat">
-                        <label>Stock here</label><b>{{ num(factory.inventory) }} units</b>
-                    </div>
-                    <div class="stat">
-                        <label>Factory upkeep</label><b>{{ money(factory.upkeep) }}/mo</b>
-                    </div>
-                    <div v-if="!factory.home" class="stat">
-                        <label>Shipped in from home</label
-                        ><b
-                            >{{ num(factory.shipped) }} units ·
-                            {{ money(factory.shipped * RULES.supply.shippingCostPerUnit) }}</b
-                        >
-                    </div>
-                    <div class="stat">
-                        <label>Demand here last month</label
-                        ><b :class="{ neg: factory.short > 0 }"
-                            >{{ num(factory.demand) }} wanted · {{ num(factory.units) }} sold</b
-                        >
-                    </div>
-                </div>
-                <p class="muted small">
-                    Each region sells what its own factory makes. Demand it cannot meet is shipped from your home
-                    region's spare stock at ${{ RULES.supply.shippingCostPerUnit }} a phone, if shipping is switched on
-                    in that region's panel.
-                </p>
-            </details>
-
-            <details v-if="dept === 'governance'" class="more">
-                <summary>Treasury · cash {{ money(p.cash) }} · debt {{ money(p.debt) }} of {{ money(limit) }}</summary>
-                <div class="grid2">
-                    <div class="stat">
-                        <label>Owed by customers</label><b>{{ money(p.receivables) }}</b>
-                    </div>
-                    <div class="stat">
-                        <label>Collected each month</label><b>{{ pct(collectionRate(p)) }}</b>
-                    </div>
-                </div>
-                <div class="row">
-                    <button
-                        class="btn primary"
-                        :disabled="p.debt + RULES.loanStep > limit"
-                        @click="game.command({ type: 'loan', amount: RULES.loanStep })"
-                    >
-                        Borrow {{ money(RULES.loanStep) }}
-                    </button>
-                    <button
-                        class="btn"
-                        :disabled="p.debt <= 0 || p.cash <= 0"
-                        @click="game.command({ type: 'repay', amount: RULES.loanStep })"
-                    >
-                        Repay {{ money(Math.min(RULES.loanStep, p.debt)) }}
-                    </button>
-                    <button class="btn" @click="game.panel = 'report'">Open dashboard</button>
-                </div>
-                <p class="muted small">
-                    Interest {{ pct(annualInterestRate(p)) }} a year. The limit grows with revenue. Borrowing is not
-                    paid from a department budget.
-                </p>
-            </details>
-
-            <p class="muted small foot">
-                Up to {{ RULES.staff.maxParallel }} projects at a time per team.
-                <template v-if="where">
-                    Levels here are priced for {{ regionName }} and work only in {{ regionName }}. Company-wide effects
-                    of Governance use your average level across regions, rounded down.
-                </template>
-                <template v-else-if="costUp > 0">
-                    Company-wide level prices are {{ costUp }}% higher because of the regions you sell in.
-                </template>
-                <template v-else
-                    >Company-wide level prices rise {{ RULES.trackCostPerMarket * 100 }}% with each region you
-                    add.</template
-                >
-            </p>
+        <div v-if="regions.length > 1" class="dept-regions" role="tablist" aria-label="Region">
+            <button
+                v-for="r in regions"
+                :key="r.id"
+                role="tab"
+                :aria-selected="r.id === region"
+                :class="{ on: r.id === region }"
+                @click="game.deptRegion = r.id"
+            >
+                {{ r.name }}
+            </button>
         </div>
+        <p v-if="alert" class="dept-alert">⚠ {{ alert }}</p>
+
+        <div class="dept-main">
+            <div class="dept-board">
+                <section v-for="g in groups" :key="g.title" class="dept-group">
+                    <h4 v-if="g.title">{{ g.title }}</h4>
+                    <div class="tiles" role="list">
+                        <div v-for="lane in g.lanes" :key="lane.key" class="lane" role="listitem">
+                            <div class="chain">
+                                <button
+                                    v-for="t in lane.tiles"
+                                    :key="t.key"
+                                    class="node"
+                                    :class="[t.state, { sel: selected === t.key }]"
+                                    :style="{ '--p': t.progress }"
+                                    :aria-label="`${lane.name}${lane.tiles.length > 1 || t.badge ? ' ' + t.badge : ''}: ${t.state}`"
+                                    @click="pick(t.key)"
+                                >
+                                    <span class="ico">{{ t.icon }}</span>
+                                    <span v-if="t.badge" class="num">{{ t.badge }}</span>
+                                </button>
+                            </div>
+                            <div class="lane-name">{{ lane.name }}</div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <aside class="inspector" aria-live="polite">
+                <template v-if="inspector">
+                    <div class="insp-head">
+                        <span class="insp-ico">{{ inspector.icon }}</span>
+                        <div>
+                            <div class="muted small">{{ inspector.title }}</div>
+                            <b>{{ inspector.name }}</b>
+                        </div>
+                    </div>
+                    <p class="insp-text">{{ inspector.text }}</p>
+                    <ul v-if="inspector.facts.length" class="insp-facts">
+                        <li v-for="f in inspector.facts" :key="f">{{ f }}</li>
+                    </ul>
+                    <div class="insp-foot">
+                        <p v-if="inspector.status" class="insp-status">{{ inspector.status }}</p>
+                        <div
+                            v-if="inspector.progress"
+                            class="insp-progress"
+                            :class="{ stalled: inspector.progress.stalled }"
+                            role="progressbar"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            :aria-valuenow="Math.round(inspector.progress.done * 100)"
+                        >
+                            <div class="bar"><i :style="{ width: inspector.progress.done * 100 + '%' }"></i></div>
+                            <span>
+                                {{ inspector.progress.stalled ? 'Stalled · ' : ''
+                                }}{{ Math.round(inspector.progress.done * 100) }}%
+                            </span>
+                        </div>
+                        <p v-if="inspector.why" class="insp-why">{{ inspector.why }}</p>
+                        <div v-if="inspector.price" class="insp-price">{{ inspector.price }}</div>
+                        <div v-if="inspector.choices.length" class="segmented" role="radiogroup">
+                            <button
+                                v-for="c in inspector.choices"
+                                :key="c.label"
+                                role="radio"
+                                :aria-checked="c.on"
+                                :class="{ on: c.on }"
+                                :disabled="!playing"
+                                @click="c.run"
+                            >
+                                {{ c.label }}
+                                <small v-if="c.sub">{{ c.sub }}</small>
+                            </button>
+                        </div>
+                        <div v-if="inspector.actions.length" class="insp-actions">
+                            <button
+                                v-for="a in inspector.actions"
+                                :key="a.label"
+                                class="btn big"
+                                :class="{ primary: a.primary }"
+                                :disabled="a.disabled"
+                                @click="a.run"
+                            >
+                                {{ a.label }}
+                                <small v-if="a.sub">{{ a.sub }}</small>
+                            </button>
+                        </div>
+                    </div>
+                </template>
+                <div v-else-if="dept === 'product'" class="insp-empty">
+                    <PhoneArt
+                        :generation="p.product.generation"
+                        :appeal="Math.round(effectiveAppeal(p.product))"
+                        :age="Math.round(p.product.ageMonths)"
+                        :phase="lifecyclePhase(p.product.ageMonths)"
+                        :name="p.name"
+                    />
+                    <p class="muted">Your phone. Tap an icon to see what it does.</p>
+                </div>
+                <div v-else class="insp-empty">
+                    <MeetingArt
+                        v-if="dept === 'growth'"
+                        :awareness="effectiveAwareness(p, here)"
+                        :reach="effectiveReach(p, here)"
+                        :people="teamSize(p, team)"
+                    />
+                    <FactoryArt
+                        v-else-if="dept === 'operations'"
+                        :factories="p.markets[here].factories"
+                        :lines="p.markets[here].lines"
+                        :slots="lineSlots(p, here)"
+                        :shifts="p.markets[here].shifts"
+                        :trucks="trucks"
+                    />
+                    <ScalesArt v-else :value="worstScrutiny.value" :band="worstScrutiny.band" />
+                    <dl class="art-facts">
+                        <template v-for="f in artFacts" :key="f[0]">
+                            <dt>{{ f[0] }}</dt>
+                            <dd :class="f[2]">{{ f[1] }}</dd>
+                        </template>
+                    </dl>
+                    <p class="muted">Tap an icon to see what it does.</p>
+                </div>
+            </aside>
+        </div>
+
+        <footer class="dept-bar">
+            <button class="budget" aria-label="Adjust budgets" @click="game.panel = 'budget'">
+                <span class="muted small">Budget · {{ Math.round(p.budgetShare[dept] * 100) }}%</span>
+                <b :class="{ neg: p.funds[dept] < 0 }">{{ money(p.funds[dept]) }}</b>
+            </button>
+            <div v-for="m in meters" :key="m.label" class="dmeter" :class="m.tone">
+                <div class="dmeter-head">
+                    <span>{{ m.label }}</span><b>{{ m.value }}</b>
+                </div>
+                <div class="dmeter-bar"><i :style="{ width: m.fill * 100 + '%' }"></i></div>
+            </div>
+        </footer>
     </div>
 </template>

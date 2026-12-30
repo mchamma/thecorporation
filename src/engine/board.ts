@@ -39,20 +39,23 @@ function lossStreak(state: GameState): number {
 /** What the board is weighing right now. Sentiment drifts toward base + the sum of these. */
 export function boardFactors(state: GameState, p: Company): BoardFactor[] {
     const factors: BoardFactor[] = [];
+    // A young company is given time: losses and a weak share price weigh in gradually.
+    const patience = B.graceMonths > 0 ? Math.min(1, state.month / B.graceMonths) : 1;
+    const young = patience < 1 ? ' (the board is still patient with a young company)' : '';
 
     const losses = lossStreak(state);
     if (losses > 0) {
         const long = losses >= B.longLossMonths;
         factors.push({
             label: 'Profit',
-            detail: `Losing money for ${losses} month${losses === 1 ? '' : 's'} in a row`,
-            value: B.loss + (long ? B.longLoss : 0)
+            detail: `Losing money for ${losses} month${losses === 1 ? '' : 's'} in a row${young}`,
+            value: Math.round((B.loss + (long ? B.longLoss : 0)) * patience)
         });
     } else if (state.history.length) {
         factors.push({ label: 'Profit', detail: 'Profitable last month', value: B.profit });
     }
 
-    // The board expects the share price to climb steadily to the target over the ten years.
+    // The board expects the share price to keep climbing: past the target at the ten-year mark, and on from there.
     const price = state.stock.price;
     const expected = expectedPrice(state);
     if (state.month > 0) {
@@ -60,7 +63,7 @@ export function boardFactors(state: GameState, p: Company): BoardFactor[] {
         factors.push({
             label: 'Share price',
             detail: `$${price.toFixed(2)} against the $${expected.toFixed(2)} expected by now`,
-            value: Math.round(Math.max(-B.behind, Math.min(B.ahead, gap * B.priceWeight)))
+            value: Math.round(Math.max(-B.behind * patience, Math.min(B.ahead, gap * B.priceWeight)))
         });
     }
     const change = priceChange(state, 6);
@@ -68,7 +71,7 @@ export function boardFactors(state: GameState, p: Company): BoardFactor[] {
         factors.push({
             label: 'Falling stock',
             detail: `Down ${Math.round(-change * 100)}% in six months`,
-            value: -Math.round(B.fall * Math.min(1, -change / B.fallFull))
+            value: -Math.round(B.fall * Math.min(1, -change / B.fallFull) * patience)
         });
     }
 

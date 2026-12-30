@@ -40,7 +40,7 @@ export type TrackId =
     | 'legal'
     | 'audit';
 
-export type InitiativeEffect = TrackId | 'capacity' | 'entry';
+export type InitiativeEffect = TrackId | 'capacity' | 'factory' | 'line' | 'entry';
 
 export interface TrackLevel {
     name: string;
@@ -87,6 +87,16 @@ export interface MarketPosition {
     /** Month the company started selling here. */
     enteredMonth: number;
     appealBonus: number;
+    /** People here who own one of your phones (buyers, less those who have since replaced it). */
+    owners: number;
+    /** Awareness those owners added last month by word of mouth (0.01 = one point). */
+    wordOfMouth: number;
+    /** What decided demand here last month (the player's regions only). */
+    drivers?: DemandDrivers;
+    /** The player's plants here: factories, the lines in them, and the shifts they run. Capacity follows. */
+    factories: number;
+    lines: number;
+    shifts: number;
     /** The player's factory in this region: monthly capacity, stock on hand and the demand it plans for. */
     capacity: number;
     inventory: number;
@@ -176,6 +186,8 @@ export interface Company {
     /** Skill of each team (index into the skill ladder), and months left on a training in progress. */
     skill: Record<string, number>;
     training: Record<string, number>;
+    /** Month closes each team has spent too small for the levels it holds; a level is lost when it runs out. */
+    shortMonths: Record<string, number>;
     supplyResilience: number;
     /** Outside scrutiny, 0-100 each. Only the player is scrutinised. */
     scrutiny: Record<ScrutinyKind, number>;
@@ -247,10 +259,40 @@ export interface HistoryPoint {
     /** Share price at the month close. */
     price: number;
     shares: number[];
+    /**
+     * The player's supply and demand in each region sold in that month: units wanted, units sold
+     * from the region's own factory, units shipped in from home, and the factory's capacity.
+     */
+    regions: Record<
+        string,
+        { demand: number; local: number; shipped: number; capacity: number; drivers?: DemandDrivers }
+    >;
+}
+
+/**
+ * Everything that decided the player's demand in one region in one month. Demand is
+ * market × pull ÷ (pull + rivals + local brands), where pull = awareness × reach × appeal² ×
+ * priceFactor × loyalty.
+ */
+export interface DemandDrivers {
+    /** Phones bought in the region this month, by anyone. */
+    market: number;
+    awareness: number;
+    reach: number;
+    /** Product appeal against the reference phone (1 = on par). */
+    appeal: number;
+    /** Your price here, what buyers expect to pay, and the pull that ratio gives. */
+    price: number;
+    expected: number;
+    priceFactor: number;
+    loyalty: number;
+    /** The rivals' combined pull, and each rival's price and pull. */
+    rivals: number;
+    rivalOffers: { name: string; price: number; pull: number }[];
 }
 
 export interface GameState {
-    version: 17;
+    version: 25;
     seed: number;
     rng: number;
     month: number;
@@ -273,7 +315,11 @@ export interface GameState {
         ipoMonth: number | null;
         dividends: number;
         above: number;
+        /** Months in a row the price has sat on its floor. */
+        floor: number;
     };
+    /** Months in a row rivals have held nearly all sales among the companies. */
+    squeezed: number;
     /** Day one: the player has not set the department budgets yet. */
     budgetDue: boolean;
     log: GameEvent[];
@@ -286,13 +332,15 @@ export type GameCommand =
     | { type: 'startInitiative'; defId: InitiativeEffect; countryId?: string }
     | { type: 'setPricePosition'; position: PricePosition }
     | { type: 'setPriceOffset'; countryId: string; offset: number }
-    | { type: 'setBudgets'; shares: DeptBudgets }
+    | { type: 'setBudgets'; shares: DeptBudgets; start?: DeptBudgets }
+    | { type: 'moveFunds'; dept: Dept; amount: number }
     | { type: 'loan'; amount: number }
     | { type: 'repay'; amount: number }
-    | { type: 'hire'; team: string }
-    | { type: 'layOff'; team: string }
+    | { type: 'hire'; team: string; steps?: number; people?: number }
+    | { type: 'layOff'; team: string; steps?: number; people?: number }
     | { type: 'train'; team: string }
     | { type: 'setTransfer'; countryId: string; on: boolean }
+    | { type: 'setShifts'; countryId: string; shifts: number }
     | { type: 'launchIpo' }
     | { type: 'payDividend'; amount: number }
     | { type: 'resolveDecision'; option: number }

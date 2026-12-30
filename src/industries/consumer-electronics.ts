@@ -1,7 +1,9 @@
+import GAME from '../rules/game.json';
 import STAFF from '../rules/staff.json';
 import SUPPLY from '../rules/supply.json';
 /** Tunable rules for the smartphone industry. All money is fictional USD in whole dollars. */
 export const RULES = {
+    /** Not a deadline: the month by which the board expects the share price to have reached the target. */
     totalMonths: 120,
     refPrice: 400,
     /** Weight of local brands and non-consumption in every market. */
@@ -10,16 +12,26 @@ export const RULES = {
     maxPriceFactor: 2.5,
     appealRef: 60,
 
-    startCash: 4_000_000,
+    /** How a game starts and how it ends: tweak in src/rules/game.json. */
+    startCash: GAME.start.cash,
+    /** Day one: how the starting cash is split between the departments by default, and the step for moving money. */
+    startFunds: GAME.start.departmentFunds,
+    fundStep: GAME.start.fundStep,
+    end: GAME.end,
+    /** Demand nobody paid for: your own web store, and owners telling other people. See src/rules/game.json. */
+    organic: GAME.organic,
     startCapacity: SUPPLY.startCapacity,
     startUnitCost: 240,
     startCollectionRate: 0.6,
     startAppeal: 58,
-    homeAwareness: 0.4,
-    homeReach: 0.5,
+    homeAwareness: GAME.start.homeAwareness,
+    homeReach: GAME.start.homeReach,
+    /** Rivals are small local incumbents: they start a little known and a little stocked at home. */
+    rivalHomeAwareness: GAME.start.rivalHomeAwareness,
+    rivalHomeReach: GAME.start.rivalHomeReach,
 
     /** Fixed head-office cost. Payroll (see staff) now carries most of it. */
-    hqOverhead: 0,
+    hqOverhead: 75_000,
     /** Head-office complexity cost as a share of revenue. */
     hqRevenueRate: 0.05,
     capacityUpkeep: SUPPLY.upkeepPerUnitOfCapacity,
@@ -27,7 +39,8 @@ export const RULES = {
     supply: SUPPLY,
     salesCostRate: 0.12,
     countryFixedCost: 25_000,
-    countryCostPerUnit: 1.2,
+    /** Sales network cost per phone sold in a region, on top of the fixed office. */
+    countryCostPerUnit: 4,
     /** Awareness every market drifts to with no advertising tracks. */
     baseAwareness: 0.35,
     /** Country types the tracks care about. */
@@ -65,7 +78,6 @@ export const RULES = {
         complianceDealDiscount: 0.15,
         legalPatentDelay: 0.25,
         legalRivalReach: 0.8,
-        auditInterestRate: 0.06,
         auditCreditMult: 1.5,
         auditCollection: 0.2
     },
@@ -80,15 +92,14 @@ export const RULES = {
     spilloverAwareness: 0.5,
     spilloverDiscount: 0.25,
 
-    interestRate: 0.09,
+    /** Borrowing: the rate a new company pays and what brings it down. See src/rules/game.json. */
+    lending: GAME.finance,
     baseCreditLimit: 3_000_000,
     creditRevenueMultiple: 5,
     loanStep: 1_000_000,
 
     /** Department budgets: each department's default share of gross margin, paid into its fund monthly. */
     defaultBudgetShares: { growth: 0.3, product: 0.1, operations: 0.12, governance: 0.05 },
-    /** Day-one funds are this amount times each department's share. */
-    budgetSeed: 8_000_000,
     maxBudgetShare: 0.5,
 
     /** Scrutiny meters (0-100): bands, how fast they move, what drives them and what a fine costs. */
@@ -126,12 +137,13 @@ export const RULES = {
         start: STAFF.startingTeam,
         step: STAFF.hireStep,
         maxTeam: STAFF.maxTeam,
+        /** How project size and the people needed to keep levels running grow with sales. */
+        projects: STAFF.projects,
         skills: STAFF.skills,
         hireCost: STAFF.hireCostPerPerson,
         severanceMonths: STAFF.severanceMonths,
         layoffBoard: STAFF.layoffBoardPenalty,
-        maxParallel: STAFF.maxParallelProjects,
-        maxSpeed: STAFF.maxSpeed
+        maxParallel: STAFF.maxParallelProjects
     },
 
     /**
@@ -160,13 +172,17 @@ export const RULES = {
         hoard: 20,
         scrutinyPerBand: 10,
         debt: 15,
-        fireMonths: 6
+        fireMonths: 6,
+        /** A young company: the board's displeasure over losses and the share price builds up over these months. */
+        graceMonths: GAME.start.boardGraceMonths
     },
 
     /** Board warnings: how many per game, and how long each problem must be ignored first. */
     advisor: {
         maxWarnings: 3,
         quietMonths: 6,
+        /** Losses in the first months are expected and do not count toward the losing-money warning. */
+        startupMonths: 12,
         financeMonths: 6,
         scrutinyMonths: 4,
         capacityMonths: 6,
@@ -184,9 +200,9 @@ export const RULES = {
      * revenue + net cash. The company starts private and can list (IPO) once it qualifies.
      */
     stock: {
-        shares: 15_000_000,
-        startPrice: 1,
-        minPrice: 0.5,
+        shares: GAME.start.shares,
+        startPrice: GAME.start.sharePrice,
+        minPrice: GAME.end.sharePriceFloor,
         /** Win: listed, and the price at or above the target for holdMonths in a row. */
         target: 100,
         holdMonths: 3,
@@ -209,17 +225,27 @@ export const RULES = {
     eventChance: 0.1
 } as const;
 
-/** Regions the player can start in. The headquarters country is picked within one of them. */
+/**
+ * Regions the player can start in. The headquarters is picked within one of them: each option is the
+ * city in that country best known for phones and consumer electronics.
+ */
 export const HOME_OPTIONS: { id: string; label: string; countries: string[] }[] = [
     {
         id: 'na',
         label: 'North America — wealthy, large market (easier)',
-        countries: ['United States', 'Canada', 'Mexico']
+        countries: ['Cupertino, United States', 'Waterloo, Canada', 'Guadalajara, Mexico']
     },
     {
         id: 'eu',
         label: 'Europe — wealthy, large market',
-        countries: ['United Kingdom', 'Germany', 'France', 'Netherlands', 'Sweden', 'Finland']
+        countries: [
+            'Cambridge, United Kingdom',
+            'Munich, Germany',
+            'Paris, France',
+            'Eindhoven, Netherlands',
+            'Stockholm, Sweden',
+            'Espoo, Finland'
+        ]
     }
 ];
 

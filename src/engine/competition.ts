@@ -1,13 +1,39 @@
 import { COUNTRIES } from '../data/countries';
 import { creditLimit, takeLoan } from './finance';
-import { initiativeBlocker, initiativeCost, startInitiative } from './initiatives';
+import { INITIATIVE_BY_ID } from '../data/initiatives';
+import PACE from '../rules/rivals.json';
+import { initiativeBlocker, initiativeCost, startInitiative, timesCompleted } from './initiatives';
 import { nextRandom, pick } from './random';
 import { isRegulated, lvl } from './tracks';
 import type { Company, GameState, InitiativeEffect } from './types';
 
 const RESERVE = 800_000;
 
+/** Months since this rival last opened a region (its home does not count). */
+function sinceLastEntry(state: GameState, c: Company): number {
+    let last = -Infinity;
+    for (const k of COUNTRIES) {
+        const m = c.markets[k.id];
+        if (m.present && k.id !== c.homeId) last = Math.max(last, m.enteredMonth);
+    }
+    return state.month - last;
+}
+
+/**
+ * Rivals are young companies too: they grow at a human pace (src/rules/rivals.json). Higher levels of
+ * a track unlock with the years, and new regions come one at a time after the first few years.
+ */
+function paced(state: GameState, c: Company, defId: InitiativeEffect): boolean {
+    if (defId === 'entry')
+        return state.month >= PACE.firstEntryMonth && sinceLastEntry(state, c) >= PACE.monthsBetweenEntries;
+    const def = INITIATIVE_BY_ID[defId];
+    if (!def.levels) return true;
+    const next = Math.min(timesCompleted(c, defId), PACE.levelUnlockMonths.length - 1);
+    return state.month >= PACE.levelUnlockMonths[next];
+}
+
 function tryStart(state: GameState, c: Company, defId: InitiativeEffect, countryId?: string): boolean {
+    if (!paced(state, c, defId)) return false;
     if (initiativeBlocker(c, defId, countryId)) return false;
     // Keep a few months of running costs in the bank; only open new markets when profitable.
     const reserve = defId === 'capacity' ? 300_000 : Math.max(RESERVE, c.last.cashOpex * 1.5);
@@ -24,8 +50,7 @@ export function runCompetitors(state: GameState): void {
         if (c.cash < 400_000 && c.debt + 1_000_000 <= creditLimit(c)) takeLoan(c, 1_000_000);
         // Advertising is switched off when money is tight and back on when it recovers.
         if (state.month % 3 === 0) c.marketingPaused = c.cash < RESERVE || c.last.profit < -200_000;
-        // Up to two moves a month, so a cash-rich rival keeps pace with an active player.
-        for (let move = 0; move < 2; move++) act(state, c);
+        for (let move = 0; move < PACE.movesPerMonth; move++) act(state, c);
     }
 }
 
@@ -42,7 +67,7 @@ const UPGRADES: InitiativeEffect[] = [
 ];
 
 function act(state: GameState, c: Company): void {
-    if (nextRandom(state) > 0.6 || c.active.length >= 5) return;
+    if (nextRandom(state) > PACE.moveChance || c.active.length >= 5) return;
 
     if (c.last.unitsDemanded > c.capacity * 0.9) {
         // Sold out: borrow for a new line if needed.

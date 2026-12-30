@@ -22,7 +22,8 @@ const CHECKS: Check[] = [
     {
         kind: 'finance',
         patience: A.financeMonths,
-        ignored: (_s, p) => p.last.profit < 0,
+        // A start-up is expected to lose money at first: the board only counts losses after that.
+        ignored: (s, p) => p.last.profit < 0 && s.month > A.startupMonths,
         build: (_s, p, months) => ({
             title: 'The company keeps losing money',
             text: `You have lost money ${months} months in a row (${money(p.last.profit)} last month). Cash is ${money(p.cash)} and debt is ${money(p.debt)}. Raise prices, trim department budgets, or fix the costs behind it before the bank stops lending.`,
@@ -48,7 +49,8 @@ const CHECKS: Check[] = [
     {
         kind: 'capacity',
         patience: A.capacityMonths,
-        ignored: (_s, p) => p.last.unitsDemanded > p.last.unitsSold * A.shortfall && !building(p, 'capacity'),
+        ignored: (_s, p) =>
+            p.last.unitsDemanded > p.last.unitsSold * A.shortfall && !building(p, 'factory') && !building(p, 'line'),
         build: (_s, p, months) => ({
             title: 'Customers are being turned away',
             text: `For ${months} months buyers have wanted far more phones than you can build: ${p.last.unitsDemanded.toLocaleString('en-US')} wanted last month, ${p.last.unitsSold.toLocaleString('en-US')} sold. Every Growth upgrade is wasted while you are sold out. Expand capacity, or raise prices.`,
@@ -73,7 +75,7 @@ const CHECKS: Check[] = [
         ignored: (_s, p) => p.marketingPaused,
         build: (_s, _p, months) => ({
             title: 'Advertising has gone dark',
-            text: `Advertising has been on hold for ${months} months because the Growth fund cannot cover its upkeep. Awareness is fading in every market. Give Growth a bigger share of gross margin.`,
+            text: `Advertising has been on hold for ${months} months because the Marketing fund cannot cover its upkeep. Awareness is fading in every market. Give Marketing a bigger share of gross margin.`,
             panel: 'budget',
             action: 'Adjust budgets'
         })

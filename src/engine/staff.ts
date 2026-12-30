@@ -2,8 +2,9 @@ import { COUNTRIES } from '../data/countries';
 import { INITIATIVE_BY_ID, TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
-import { isRegionalTrack, lvlIn } from './tracks';
-import type { ActiveInitiative, Company, Dept, GameEvent, GameState, InitiativeEffect, TrackId } from './types';
+import { allFactoryWorkers, allShiftWages } from './factory';
+import { costIndex, isRegionalTrack } from './tracks';
+import type { ActiveInitiative, Company, Dept, GameEvent, GameState, InitiativeDef, InitiativeEffect } from './types';
 
 const S = RULES.staff;
 export const HQ = 'hq';
@@ -25,12 +26,14 @@ export function teamRegion(key: string): string {
 
 /**
  * The team that runs an action: the regional team for a regional track, the home region's team for a
- * market entry (the new region has no people yet), otherwise the company-wide one.
+ * market entry (the new region has no people yet) and for Legal and Audit, otherwise Product's.
  */
 export function teamFor(company: Company, defId: InitiativeEffect, regionId?: string): string {
     const def = INITIATIVE_BY_ID[defId];
     if (def.id === 'entry') return teamKey(def.dept, company.homeId);
-    return teamKey(def.dept, isRegionalTrack(def) && regionId ? regionId : HQ);
+    if (isRegionalTrack(def) && regionId) return teamKey(def.dept, regionId);
+    // Company-wide work: Product has its own team; Legal and Audit are run by Governance at home.
+    return teamKey(def.dept, def.dept === 'product' ? HQ : company.homeId);
 }
 
 export function teamSize(company: Company, key: string): number {
@@ -51,41 +54,139 @@ export function openTeams(company: Company): void {
     for (const key of teamKeys(company)) if (company.staff[key] === undefined) company.staff[key] = S.start;
 }
 
-/** The projects a team is working on right now. */
-export function teamProjects(company: Company, key: string): ActiveInitiative[] {
-    return company.active.filter((a) => teamFor(company, a.defId, a.countryId) === key);
+// --- Size: projects and the people needed to keep levels running both grow with sales ---
+
+const P = S.projects;
+/** Factories and lines are built by contractors: their schedule does not depend on the team. */
+const CAPEX = new Set<string>(['factory', 'line']);
+
+/** Last month's sales behind a team: its region's revenue, or the whole company's for the company-wide team. */
+export function teamSales(company: Company, key: string): number {
+    const region = teamRegion(key);
+    if (region === HQ) return company.last.revenue;
+    return company.markets[region]?.revenue ?? 0;
 }
 
-/**
- * People working on one project this month. A team splits its people equally between its running
- * projects; a project cannot use more than its planned crew times the speed limit. `sharing` is how
- * many projects the team is split between (defaults to what it runs now). Rivals always field the
- * planned crew.
- */
-export function crewOn(company: Company, key: string, people: number, sharing?: number): number {
-    if (!company.isPlayer) return people;
-    const n = Math.max(1, sharing ?? teamProjects(company, key).length);
-    return Math.min(people * S.maxSpeed, teamSize(company, key) / n);
+/** How much bigger the team's work is than in a small market: 1 up to the reference sales, then in proportion. */
+export function sizeScale(company: Company, key: string): number {
+    return Math.max(1, teamSales(company, key) / P.salesPerScale[teamDept(key)]);
 }
 
-/** Months until a running project finishes at the team's current size and workload. */
-export function projectEta(company: Company, a: ActiveInitiative): number {
-    const crew = crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
-    return crew > 0 ? Math.max(1, Math.ceil(a.work / crew - 1e-9)) : Infinity;
-}
-
-/** The levels a team holds among its tracks. */
-function heldLevels(company: Company, key: string) {
+/** The levels a team holds, track by track. A phone generation is not a level to maintain. */
+export function teamLevels(
+    company: Company,
+    key: string
+): { def: InitiativeDef; held: number; completedKey: string }[] {
     const dept = teamDept(key);
     const region = teamRegion(key);
     const out = [];
     for (const t of TRACKS) {
-        if (t.dept !== dept || !t.levels) continue;
-        if (isRegionalTrack(t) !== (region !== HQ)) continue;
-        const held = region === HQ ? (company.completed[t.id] ?? 0) : lvlIn(company, t.id as TrackId, region);
-        if (held > 0) out.push(t.levels[Math.min(held, t.levels.length) - 1]);
+        if (t.dept !== dept || !t.levels || t.id === 'nextgen') continue;
+        const regional = company.isPlayer && isRegionalTrack(t);
+        // A company-wide track is looked after by one team: Product's own, or the home region's.
+        if (!regional && company.isPlayer && region !== (dept === 'product' ? HQ : company.homeId)) continue;
+        if (!company.isPlayer && isRegionalTrack(t) !== (region !== HQ)) continue;
+        const completedKey = regional ? `${t.id}@${region}` : t.id;
+        const held = Math.min(company.completed[completedKey] ?? 0, t.levels.length);
+        if (held > 0) out.push({ def: t, held, completedKey });
     }
     return out;
+}
+
+export function levelCount(company: Company, key: string): number {
+    return teamLevels(company, key).reduce((sum, l) => sum + l.held, 0);
+}
+
+/** People the team needs to keep what it has built running: a few per level, more as sales grow. */
+export function supportNeed(company: Company, key: string): number {
+    return Math.ceil(levelCount(company, key) * P.supportPerLevel * sizeScale(company, key) - 1e-9);
+}
+
+/** The level a team loses first when it cannot support what it has built: its highest one. */
+export function nextToLapse(company: Company, key: string) {
+    let top: ReturnType<typeof teamLevels>[number] | null = null;
+    for (const l of teamLevels(company, key)) if (!top || l.held >= top.held) top = l;
+    return top;
+}
+
+/** Month closes left before a short team loses a level. */
+export function lapseIn(company: Company, key: string): number {
+    return Math.max(1, P.rollbackMonths - (company.shortMonths[key] ?? 0));
+}
+
+/**
+ * Month close for the player: a team smaller than its levels need is warned, and after a few months
+ * still short it loses its highest level, then another, until it can support what is left.
+ */
+export function updateSupport(state: GameState, company: Company, events: GameEvent[]): void {
+    const DEPT_NAMES = { growth: 'Marketing', product: 'Product', operations: 'Operations', governance: 'Governance' };
+    for (const key of teamKeys(company)) {
+        const need = supportNeed(company, key);
+        const have = teamSize(company, key);
+        const top = nextToLapse(company, key);
+        if (have >= need || !top) {
+            delete company.shortMonths[key];
+            continue;
+        }
+        const region = teamRegion(key);
+        const regionName = COUNTRIES.find((c) => c.id === region)?.name;
+        const team = `${regionName ?? 'Company-wide'} ${DEPT_NAMES[teamDept(key)]}`;
+        const months = (company.shortMonths[key] ?? 0) + 1;
+        if (months >= P.rollbackMonths) {
+            company.completed[top.completedKey] = top.held - 1;
+            if (top.def.id === 'supply') company.supplyResilience = Math.max(0, company.supplyResilience - 1);
+            company.shortMonths[key] = 0;
+            events.push({
+                month: state.month,
+                kind: 'bad',
+                title: `${top.def.name} level ${top.held} lost${regionName ? ` in ${regionName}` : ''}`,
+                text: `${team} has ${have} ${have === 1 ? 'person' : 'people'} and needed ${need} to keep what it built running. The level has to be built again.`,
+                countryId: regionName ? region : undefined
+            });
+            continue;
+        }
+        company.shortMonths[key] = months;
+        if (months === 1)
+            events.push({
+                month: state.month,
+                kind: 'bad',
+                title: `${team} cannot support what it has built`,
+                text: `It needs ${need} people to keep its ${levelCount(company, key)} levels running and has ${have}. ${top.def.name} level ${top.held} will be lost in ${P.rollbackMonths - months} months unless you hire.`,
+                countryId: regionName ? region : undefined
+            });
+    }
+}
+
+/** The projects a team is working on right now. Construction is not the team's work. */
+export function teamProjects(company: Company, key: string): ActiveInitiative[] {
+    return company.active.filter((a) => !CAPEX.has(a.defId) && teamFor(company, a.defId, a.countryId) === key);
+}
+
+/**
+ * People working on one project this month. A team splits its people equally between its running
+ * projects, and a project cannot use more than its full-speed crew. `sharing` is how many projects the
+ * team is split between (defaults to what it runs now). Rivals always field the full crew.
+ */
+export function crewOn(company: Company, key: string, people: number, sharing?: number): number {
+    if (!company.isPlayer) return people;
+    const n = Math.max(1, sharing ?? teamProjects(company, key).length);
+    return Math.min(people, teamSize(company, key) / n);
+}
+
+/** Months until a running project finishes at the team's current size. */
+export function projectEta(company: Company, a: ActiveInitiative): number {
+    const crew = CAPEX.has(a.defId) ? a.people : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
+    return crew > 0 ? Math.max(1, Math.ceil(a.work / crew - 1e-9)) : Infinity;
+}
+
+/** People a project gets this month. */
+export function crewFor(company: Company, a: ActiveInitiative): number {
+    return CAPEX.has(a.defId) ? a.people : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
+}
+
+/** The levels a team holds among its tracks. */
+function heldLevels(company: Company, key: string) {
+    return teamLevels(company, key).map((l) => l.def.levels![l.held - 1]);
 }
 
 /** The biggest crew a team needs for the levels it holds and the projects it is running. */
@@ -109,7 +210,9 @@ export function skillName(skill: number): string {
     return SKILLS[Math.min(TOP_SKILL, Math.max(0, skill))].name;
 }
 export function salaryOf(company: Company, key: string): number {
-    return SKILLS[skillOf(company, key)].salaryPerMonth;
+    // Salaries follow local wages; the company-wide team is paid at the home region's level.
+    const region = teamRegion(key) === HQ ? company.homeId : teamRegion(key);
+    return Math.round(SKILLS[skillOf(company, key)].salaryPerMonth * costIndex(region));
 }
 export function teamPayroll(company: Company, key: string): number {
     return teamSize(company, key) * salaryOf(company, key);
@@ -172,85 +275,99 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
 export function payroll(company: Company, dept: Dept): number {
     let total = 0;
     for (const key in company.staff) if (teamDept(key) === dept) total += teamPayroll(company, key);
-    return total;
+    // Shift workers in the factories are paid from the Operations fund.
+    return dept === 'operations' ? total + allShiftWages(company) : total;
 }
 export function staffIn(company: Company, dept: Dept): number {
     let people = 0;
     for (const key in company.staff) if (teamDept(key) === dept) people += company.staff[key];
-    return people;
+    return dept === 'operations' ? people + allFactoryWorkers(company) : people;
 }
 export function headcount(company: Company): number {
     let people = 0;
     for (const key in company.staff) people += company.staff[key];
-    return people;
+    return people + allFactoryWorkers(company);
 }
 export function totalPayroll(company: Company): number {
     let total = 0;
     for (const key in company.staff) total += teamPayroll(company, key);
-    return total;
+    return total + allShiftWages(company);
 }
 
 /** Recruiting one step of people. New hires arrive at the team's skill, so their training is paid for too. */
-export function hireCost(company: Company, key: string): number {
+export function hireCost(company: Company, key: string, steps = 1, people = steps * S.step): number {
     const upTo = Math.min(TOP_SKILL, skillOf(company, key) + (trainingLeft(company, key) > 0 ? 1 : 0));
     let perPerson = S.hireCost;
     for (let i = 1; i <= upTo; i++) perPerson += SKILLS[i].trainingCostPerPerson;
-    return S.step * perPerson;
+    return people * perPerson;
 }
-export function severance(company: Company, key: string): number {
-    return S.step * salaryOf(company, key) * S.severanceMonths;
+export function severance(company: Company, key: string, steps = 1, people = steps * S.step): number {
+    return people * salaryOf(company, key) * S.severanceMonths;
 }
 
 function teamExists(company: Company, key: string): boolean {
     return teamKeys(company).includes(key);
 }
 
-export function hireBlocker(company: Company, key: string): string | null {
+const validSteps = (steps: number) => Number.isInteger(steps) && steps >= 1 && steps <= 1000;
+const validPeople = (people: number) => Number.isInteger(people) && people >= 1 && people <= S.maxTeam;
+
+export function hireBlocker(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
     if (!teamExists(company, key)) return 'No such team';
-    const cost = hireCost(company, key);
-    if (teamSize(company, key) + S.step > S.maxTeam) return `A team tops out at ${S.maxTeam} people`;
-    if (cost > budgetLeft(company, teamDept(key))) return `Over budget: recruiting costs $${cost / 1000}k`;
+    if (!validSteps(steps) || !validPeople(people)) return 'Invalid number of people';
+    const cost = hireCost(company, key, steps, people);
+    if (teamSize(company, key) + people > S.maxTeam) return `A team tops out at ${S.maxTeam} people`;
+    if (cost > budgetLeft(company, teamDept(key)))
+        return `Over budget: recruiting costs $${Math.round(cost / 1000).toLocaleString('en-US')}k`;
     if (company.cash < cost) return 'Not enough cash';
     return null;
 }
 
-/** Recruit one step of people into a team, paid from its department's fund. */
-export function hire(company: Company, key: string): string | null {
-    const blocker = hireBlocker(company, key);
+/** Recruit people into a team (a number of steps, or an exact count), paid from its department's fund. */
+export function hire(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
+    const blocker = hireBlocker(company, key, steps, people);
     if (blocker) return blocker;
-    const cost = hireCost(company, key);
+    const cost = hireCost(company, key, steps, people);
     company.cash -= cost;
     company.monthSpend += cost;
     spendFrom(company, teamDept(key), cost);
-    company.staff[key] = teamSize(company, key) + S.step;
+    company.staff[key] = teamSize(company, key) + people;
     return null;
 }
 
-export function layOffBlocker(company: Company, key: string): string | null {
+export function layOffBlocker(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
     if (!teamExists(company, key)) return 'No such team';
-    if (teamSize(company, key) <= 0) return 'Nobody left to lay off';
-    const floor = teamFloor(company, key);
-    if (teamSize(company, key) - S.step < floor) return `This team's levels and projects need ${floor} people`;
+    if (!validSteps(steps) || !validPeople(people)) return 'Invalid number of people';
+    if (teamSize(company, key) < people) return 'Nobody left to lay off';
     return null;
 }
 
-/** Let one step of people go: severance is paid in cash and the board takes note. */
-export function layOff(state: GameState, company: Company, key: string): string | null {
-    const blocker = layOffBlocker(company, key);
+/**
+ * Let people go: severance is paid in cash and the board takes note. Nothing stops a team being cut
+ * below what its levels need; the levels are lost instead (see updateSupport).
+ */
+export function layOff(
+    state: GameState,
+    company: Company,
+    key: string,
+    steps = 1,
+    people = steps * S.step
+): string | null {
+    const blocker = layOffBlocker(company, key, steps, people);
     if (blocker) return blocker;
-    const cost = severance(company, key);
+    const cost = severance(company, key, steps, people);
     company.cash -= cost;
     company.monthSpend += cost;
-    company.staff[key] = teamSize(company, key) - S.step;
+    company.staff[key] = teamSize(company, key) - people;
     if (company.isPlayer) state.board.sentiment = Math.max(0, state.board.sentiment - S.layoffBoard);
     return null;
 }
 
-/** Rivals do not manage hiring: each of their teams simply matches the levels the company runs. */
+/** Rivals do not manage hiring: each team is as big as its levels and its sales call for. */
 export function syncRivalStaff(company: Company): void {
     const next: Record<string, number> = {};
     for (const key of teamKeys(company)) {
-        next[key] = Math.max(S.start, teamFloor(company, key));
+        next[key] = Math.max(S.start, teamFloor(company, key), supportNeed(company, key));
         // ...and is as skilled as its highest level needs.
         company.skill[key] = Math.max(0, ...heldLevels(company, key).map((l) => l.skill));
     }

@@ -1,18 +1,19 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { PLAYER_COLOR, RIVALS, RULES } from '../industries/consumer-electronics';
-import { seedFunds, validShares, zeroBudgets } from './budget';
+import { moveFunds, seedFunds, validShares, validStartFunds, zeroBudgets } from './budget';
 import { checkAdvisor } from './advisor';
 import { runCompetitors } from './competition';
 import { updateBoard } from './board';
 import { resolveDecision, rollEvent } from './events';
 import { closeMonth, emptyFinancials, repayLoan, takeLoan } from './finance';
 import { progressInitiatives, startInitiative } from './initiatives';
+import { setShifts, syncCapacity } from './factory';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
 import { updateScrutiny } from './scrutiny';
-import { hire, layOff, openTeams, progressTraining, train } from './staff';
+import { hire, layOff, openTeams, progressTraining, train, updateSupport } from './staff';
 import { launchIpo, payDividend, updateStock } from './stock';
-import type { CommandResult, Company, DeptBudgets, GameCommand, GameEvent, GameState, TickResult } from './types';
+import type { CommandResult, Company, GameCommand, GameEvent, GameState, TickResult } from './types';
 
 const MAX_LOG = 300;
 
@@ -27,13 +28,14 @@ function makeCompany(
     const markets = Object.fromEntries(COUNTRIES.map((c) => [c.id, emptyPosition()]));
     const home = markets[homeId];
     home.present = true;
-    home.awareness = RULES.homeAwareness;
-    home.reach = RULES.homeReach;
+    home.awareness = isPlayer ? RULES.homeAwareness : RULES.rivalHomeAwareness;
+    home.reach = isPlayer ? RULES.homeReach : RULES.rivalHomeReach;
     home.enteredMonth = -18;
     // The player's factories are regional; the first one is at home. Rivals run one pooled factory.
     if (isPlayer) {
-        home.capacity = RULES.startCapacity;
-        home.forecast = Math.round(RULES.startCapacity * 0.8);
+        Object.assign(home, RULES.supply.home);
+        // Nobody knows the phone yet, so the factory makes only a first small batch.
+        home.forecast = GAME_START_BATCH;
     }
     const company: Company = {
         id,
@@ -51,16 +53,15 @@ function makeCompany(
         marketingPaused: false,
         pricePosition: 'standard',
         budgetShare: { ...RULES.defaultBudgetShares },
-        // Day-one funds at the default shares; re-sized when the player first sets budgets.
-        funds: Object.fromEntries(
-            Object.entries(RULES.defaultBudgetShares).map(([d, share]) => [d, Math.round(RULES.budgetSeed * share)])
-        ) as DeptBudgets,
+        // Day-one funds at the default split; replaced when the player first sets budgets.
+        funds: { ...RULES.startFunds },
         lastFunded: zeroBudgets(),
         spent: zeroBudgets(),
         supplyResilience: 0,
         staff: {},
         skill: {},
         training: {},
+        shortMonths: {},
         scrutiny: { regulators: 0, lawsuits: 0, auditors: 0 },
         forecast: Math.round(RULES.startCapacity * 0.8),
         product: { generation: 1, baseAppeal: appeal, ageMonths: 6 },
@@ -77,8 +78,12 @@ function makeCompany(
     };
     home.price = marketPrice(company, COUNTRY_BY_ID[homeId]);
     openTeams(company);
+    syncCapacity(company);
     return company;
 }
+
+/** Phones the home factory expects to sell in the first month. */
+const GAME_START_BATCH = 50;
 
 export function createGame(opts: { seed: number; homeId: string; name?: string; hq?: string }): GameState {
     const homeId = COUNTRY_BY_ID[opts.homeId] ? opts.homeId : 'na';
@@ -93,7 +98,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
         companies.push(makeCompany(r.id, r.name, r.color, false, home, r.appeal));
     }
     const state: GameState = {
-        version: 17,
+        version: 25,
         seed: opts.seed,
         rng: opts.seed | 0,
         month: 0,
@@ -111,15 +116,17 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
             public: false,
             ipoMonth: null,
             dividends: 0,
-            above: 0
+            above: 0,
+            floor: 0
         },
+        squeezed: 0,
         budgetDue: true,
         log: [
             {
                 month: 0,
                 kind: 'info',
                 title: 'Day one',
-                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is selling at home in ${COUNTRY_BY_ID[homeId].name}.`,
+                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that.`,
                 countryId: homeId
             }
         ],
@@ -166,22 +173,30 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             pos.transfer = !!cmd.on;
             return null;
         }
+        case 'setShifts':
+            return setShifts(state, player, cmd.countryId, cmd.shifts);
         case 'setBudgets': {
             const shares = validShares(cmd.shares);
             if (typeof shares === 'string') return shares;
+            if (state.budgetDue) {
+                const start = validStartFunds(player, cmd.start ?? RULES.startFunds);
+                if (typeof start === 'string') return start;
+                seedFunds(player, start);
+            }
             player.budgetShare = shares;
-            if (state.budgetDue) seedFunds(player);
             state.budgetDue = false;
             return null;
         }
+        case 'moveFunds':
+            return moveFunds(player, cmd.dept, cmd.amount);
         case 'loan':
             return takeLoan(player, cmd.amount);
         case 'repay':
             return repayLoan(player, cmd.amount);
         case 'hire':
-            return hire(player, cmd.team);
+            return hire(player, cmd.team, cmd.steps ?? 1, cmd.people);
         case 'layOff':
-            return layOff(state, player, cmd.team);
+            return layOff(state, player, cmd.team, cmd.steps ?? 1, cmd.people);
         case 'train':
             return train(player, cmd.team);
         case 'launchIpo':
@@ -256,6 +271,9 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
 
     // 8. Events, KPIs and outcome.
     rollEvent(state, player, events);
+    // Teams too small for what they have built are warned, then start losing levels.
+    updateSupport(state, player, events);
+
     updateStock(state, player);
     state.history.push({
         cash: player.cash,
@@ -264,7 +282,22 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
         units: player.last.unitsSold,
         price: state.stock.price,
         profit: player.last.profit,
-        shares: state.companies.map((c) => globalShare(state, c))
+        shares: state.companies.map((c) => globalShare(state, c)),
+        regions: Object.fromEntries(
+            COUNTRIES.filter((c) => player.markets[c.id].present).map((c) => {
+                const m = player.markets[c.id];
+                return [
+                    c.id,
+                    {
+                        demand: Math.floor(m.demand),
+                        local: m.units - m.shipped,
+                        shipped: m.shipped,
+                        capacity: m.capacity,
+                        drivers: m.drivers
+                    }
+                ];
+            })
+        )
     });
     evaluateOutcome(state);
     if (state.status === 'playing') updateBoard(state, player, events);
