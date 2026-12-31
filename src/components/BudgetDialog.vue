@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
-import { DEPTS } from '../data/initiatives';
-import { DEPT_IDS, moveFundsBlocker, totalShare } from '../engine/budget';
+import { FUNDS } from '../data/initiatives';
+import { FUND_IDS, moveFundsBlocker, totalShare } from '../engine/budget';
 import { payroll } from '../engine/staff';
 import { marketingCost } from '../engine/market';
-import type { Dept, DeptBudgets } from '../engine/types';
+import type { DeptBudgets, Seat } from '../engine/types';
 import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { money } from '../utils/format';
@@ -17,20 +17,20 @@ const first = computed(() => s.value.budgetDue);
 
 /** Whole percentages of gross margin, per department. */
 const draft = reactive<DeptBudgets>(
-    Object.fromEntries(DEPT_IDS.map((d) => [d, Math.round(p.value.budgetShare[d] * 100)])) as DeptBudgets
+    Object.fromEntries(FUND_IDS.map((d) => [d, Math.round(p.value.budgetShare[d] * 100)])) as DeptBudgets
 );
 
 /** Day one only: dollars of the starting cash handed to each department. */
 const start = reactive<DeptBudgets>({ ...RULES.startFunds });
-const startTotal = computed(() => DEPT_IDS.reduce((sum, d) => sum + start[d], 0));
+const startTotal = computed(() => FUND_IDS.reduce((sum, d) => sum + start[d], 0));
 const reserve = computed(() => p.value.cash - startTotal.value);
 
 /** What a department pays out every month whatever you decide: salaries, wages and advertising upkeep. */
-function runRate(dept: Dept): number {
+function runRate(dept: Seat): number {
     return payroll(p.value, dept) + (dept === 'growth' ? marketingCost(p.value) : 0);
 }
 /** How long a fund lasts at that rate, with nothing coming in and no projects bought. */
-function runway(dept: Dept, fund: number): string {
+function runway(dept: Seat, fund: number): string {
     const rate = runRate(dept);
     if (!rate) return 'no monthly costs yet';
     const months = Math.floor(Math.max(0, fund) / rate);
@@ -38,14 +38,14 @@ function runway(dept: Dept, fund: number): string {
 }
 
 const STEP = RULES.fundStep;
-function canMove(dept: Dept, amount: number): boolean {
+function canMove(dept: Seat, amount: number): boolean {
     return !moveFundsBlocker(p.value, dept, amount);
 }
-function move(dept: Dept, amount: number) {
+function move(dept: Seat, amount: number) {
     game.command({ type: 'moveFunds', dept, amount });
 }
 
-function setStart(dept: Dept, e: Event) {
+function setStart(dept: Seat, e: Event) {
     const input = e.target as HTMLInputElement;
     const room = p.value.cash - (startTotal.value - start[dept]);
     start[dept] = Math.max(0, Math.min(Number(input.value), Math.floor(room / STEP) * STEP));
@@ -62,12 +62,6 @@ const fixedShare = computed(() => {
 });
 const profitShare = computed(() => 100 - total.value - fixedShare.value);
 
-const HINTS: Record<Dept, string> = {
-    growth: 'Advertising, word of mouth and sales channels, and market entries. Also pays advertising upkeep every month.',
-    product: 'Engineering, performance, ecosystem and new phone generations.',
-    operations: 'Cost engineering, hubs, automation, supply resilience and capacity.',
-    governance: 'Compliance, legal and audit.'
-};
 const marketingNote = computed(() => {
     const cost = marketingCost(p.value);
     if (!cost) return 'Advertising levels add a monthly running cost that this budget must cover.';
@@ -75,28 +69,34 @@ const marketingNote = computed(() => {
     return `Advertising upkeep is currently ${money(cost)}/mo${share}.`;
 });
 
-function amount(dept: Dept): string {
+function amount(dept: Seat): string {
     const monthly = hasHistory.value ? ` · about ${money((gross.value * draft[dept]) / 100)}/mo` : '';
     return `${money(p.value.funds[dept])} available${monthly}`;
 }
 
-function setValue(dept: Dept, e: Event) {
+function setValue(dept: Seat, e: Event) {
     const input = e.target as HTMLInputElement;
     const room = 100 - (total.value - draft[dept]);
     draft[dept] = Math.max(0, Math.min(Number(input.value), room));
     input.value = String(draft[dept]);
 }
 
+/** Close, returning to the screen that opened this if there was one. */
+function back() {
+    game.panel = game.budgetBack;
+    game.budgetBack = null;
+}
+
 function confirm() {
-    const shares = Object.fromEntries(DEPT_IDS.map((d) => [d, draft[d] / 100])) as DeptBudgets;
+    const shares = Object.fromEntries(FUND_IDS.map((d) => [d, draft[d] / 100])) as DeptBudgets;
     const sent = first.value
         ? { type: 'setBudgets' as const, shares, start: { ...start } }
         : { type: 'setBudgets' as const, shares };
-    if (game.command(sent)) game.panel = null;
+    if (game.command(sent)) back();
 }
 
 function cancel() {
-    game.panel = null;
+    back();
 }
 </script>
 
@@ -110,10 +110,10 @@ function cancel() {
             <template v-if="first">
                 <p class="muted small">
                     You have {{ money(p.cash) }} and nothing sold yet. Decide how much of it each department may spend.
-                    Hiring, salaries and projects come out of a department's fund; what you keep in reserve pays for
-                    production and running costs.
+                    Hiring, salaries and projects come out of a department's fund, and Legal and Finance each have their
+                    own; what you keep in reserve pays for production and running costs.
                 </p>
-                <div v-for="d in DEPTS" :key="d.id" class="budget-row">
+                <div v-for="d in FUNDS" :key="d.id" class="budget-row">
                     <div class="budget-head">
                         <span
                             ><b>{{ d.icon }} {{ d.name }}</b></span
@@ -129,7 +129,7 @@ function cancel() {
                         :aria-label="`${d.name} starting fund`"
                         @input="setStart(d.id, $event)"
                     />
-                    <div class="muted small">{{ HINTS[d.id] }}</div>
+                    <div class="muted small">{{ d.blurb }}</div>
                 </div>
                 <div class="card">
                     <table class="sums">
@@ -147,7 +147,7 @@ function cancel() {
                     <p class="muted small">
                         Nobody works here yet: hire your first teams from each department's screen. Once you are
                         selling, each department also receives a share of gross margin every month ({{
-                            DEPTS.map((d) => `${d.name} ${draft[d.id]}%`).join(', ')
+                            FUNDS.map((d) => `${d.name} ${draft[d.id]}%`).join(', ')
                         }}). You can change those shares, and move reserve cash into a fund, from Budget at any time.
                     </p>
                 </div>
@@ -161,7 +161,7 @@ function cancel() {
                 <div class="card fund-free">
                     <span>Cash in the bank</span><b>{{ money(p.cash) }}</b>
                 </div>
-                <div v-for="d in DEPTS" :key="d.id" class="budget-row">
+                <div v-for="d in FUNDS" :key="d.id" class="budget-row">
                     <div class="budget-head">
                         <span
                             ><b>{{ d.icon }} {{ d.name }}</b> <span class="muted small">{{ amount(d.id) }}</span></span

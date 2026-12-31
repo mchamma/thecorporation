@@ -1,4 +1,5 @@
 import { RULES } from '../industries/consumer-electronics';
+import { totalDebt } from './debt';
 import { boost } from './officers';
 import { presentMarkets } from './market';
 import { nextRandom } from './random';
@@ -38,8 +39,8 @@ export const SCRUTINY_KINDS: {
         track: 'legal',
         driver: 'Rises with each market you sell in, each Ecosystem level and each new generation.',
         fine: 'Lawsuit settled',
-        action: 'Product projects take 50% longer',
-        crisis: 'Product projects 50% longer and appeal −6 everywhere'
+        action: 'Engineering projects take 50% longer',
+        crisis: 'Engineering projects 50% longer and appeal −6 everywhere'
     },
     {
         id: 'auditors',
@@ -116,7 +117,7 @@ export function fightOdds(company: Company, kind: ScrutinyKind, regionId?: strin
     const track = SCRUTINY_KINDS.find((k) => k.id === kind)!.track;
     // A regulator's case is argued where it was brought, with the Compliance that region has.
     const level = regionId && kind === 'regulators' ? lvlIn(company, track, regionId) : lvl(company, track);
-    return Math.min(0.9, S.fightWin + S.fightWinPerLevel * level);
+    return Math.min(0.9, S.fightWin + S.fightWinPerLevel * level + boost(company, 'litigator'));
 }
 
 /**
@@ -187,22 +188,52 @@ export function ruleOnCase(state: GameState, company: Company, c: CourtCase): { 
  * it ended, so it waits a month if another decision is already on the table.
  */
 export function updateCases(state: GameState, company: Company, events: GameEvent[]): void {
+    // The docket: a case nobody answered is settled by the lawyers.
+    const claims = (company.claims ??= []);
+    for (const c of [...claims]) {
+        c.left -= 1;
+        if (c.left > 0) continue;
+        claims.splice(claims.indexOf(c), 1);
+        const text = resolveCase(company, c.kind, c.amount, true, c.title, c.countryId);
+        events.push({
+            month: state.month,
+            kind: 'bad',
+            title: `${c.title}: settled`,
+            text: `Nobody answered the case, so your lawyers settled it. ${text}`,
+            countryId: c.countryId
+        });
+    }
     for (const c of company.cases) c.left = Math.max(0, c.left - 1);
-    const due = company.cases.find((c) => c.left === 0);
-    if (!due || state.pending) return;
-    company.cases.splice(company.cases.indexOf(due), 1);
-    const { won, text } = ruleOnCase(state, company, due);
-    const title = `${due.title}: ${won ? 'you won' : 'you lost'}`;
-    events.push({ month: state.month, kind: won ? 'good' : 'bad', title, text, countryId: due.countryId });
-    state.pending = {
-        id: 'verdict',
-        source: due.kind,
-        countryId: due.countryId,
-        title,
-        text,
-        amount: 0,
-        options: [{ label: 'Continue', desc: won ? 'The case is closed.' : 'The bill has been paid from cash.' }]
-    };
+    for (const due of company.cases.filter((c) => c.left === 0)) {
+        // A major ruling stops the game, so it waits its turn; an ordinary one goes straight to the news.
+        if (!due.quiet && state.pending) continue;
+        company.cases.splice(company.cases.indexOf(due), 1);
+        const { won, text } = ruleOnCase(state, company, due);
+        const title = `${due.title}: ${won ? 'you won' : 'you lost'}`;
+        events.push({ month: state.month, kind: won ? 'good' : 'bad', title, text, countryId: due.countryId });
+        if (due.quiet) continue;
+        state.pending = {
+            id: 'verdict',
+            source: due.kind,
+            countryId: due.countryId,
+            title,
+            text,
+            amount: 0,
+            options: [{ label: 'Continue', desc: won ? 'The case is closed.' : 'The bill has been paid from cash.' }]
+        };
+    }
+}
+
+/** Answer a case on the docket: settle it now, or send it to court. */
+export function answerClaim(state: GameState, company: Company, uid: number, settle: boolean): string | null {
+    const claims = company.claims ?? [];
+    const c = claims.find((x) => x.uid === uid);
+    if (!c) return 'That case is no longer open';
+    claims.splice(claims.indexOf(c), 1);
+    const text = resolveCase(company, c.kind, c.amount, settle, c.title, c.countryId);
+    if (!settle) company.cases[company.cases.length - 1].quiet = true;
+    state.log.push({ month: state.month, kind: 'info', title: c.title, text, countryId: c.countryId });
+    return null;
 }
 
 export const BAND_NAMES = ['Calm', 'Watch', 'Action', 'Crisis'];
@@ -225,7 +256,7 @@ export function scrutinyPressure(state: GameState, company: Company, kind: Scrut
     } else {
         // Measured against the plain credit line, so an audit penalty cannot feed itself.
         const line = Math.max(RULES.baseCreditLimit, company.last.revenue * RULES.creditRevenueMultiple);
-        raw = S.perMarket * markets + S.debtWeight * Math.min(1, company.debt / line);
+        raw = S.perMarket * markets + S.debtWeight * Math.min(1, totalDebt(company) / line);
         track = 'audit';
     }
     return Math.round(
@@ -271,9 +302,18 @@ export function updateScrutiny(state: GameState, company: Company, events: GameE
             if (regionId && state.month - (company.lastLocalCase[regionId] ?? -Infinity) < S.regionCaseGap) continue;
             if (nextRandom(state) >= (now - 20) * S.fineChance) continue;
             const revenue = regionId ? company.markets[regionId].revenue : company.last.revenue;
-            const amount = Math.round(Math.max(100_000, revenue * S.fineRevenue * (now / 50)) / 10_000) * 10_000;
-            // One case at a time: it waits for the player's answer, and for any case already in court.
-            if (state.pending || company.cases.some((c) => c.kind === kind.id && c.countryId === regionId)) continue;
+            // A CLO who negotiates well brings every settlement down.
+            const haggle = 1 - 2 * boost(company, 'negotiator');
+            const amount =
+                Math.round((Math.max(100_000, revenue * S.fineRevenue * (now / 50)) * haggle) / 10_000) * 10_000;
+            // One case at a time from each group and region: not while one is on the docket or in court.
+            const claims = (company.claims ??= []);
+            const same = (c: { kind: ScrutinyKind; countryId?: string }) =>
+                c.kind === kind.id && c.countryId === regionId;
+            if (company.cases.some(same) || claims.some(same)) continue;
+            // Only a case that would take a real bite out of the cash stops the game; the rest go to the docket.
+            const major = company.cash <= 0 || amount >= company.cash * S.majorCaseCash;
+            if (major && state.pending) continue;
             const pool = CASES[kind.id];
             const c = pool[Math.floor(nextRandom(state) * pool.length) % pool.length];
             const bill = lossBill(amount);
@@ -281,6 +321,29 @@ export function updateScrutiny(state: GameState, company: Company, events: GameE
             const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
             const region = regionId ? COUNTRY_BY_ID[regionId].name : '';
             if (regionId) company.lastLocalCase[regionId] = state.month;
+            if (!major) {
+                const title = regionId ? `${c.title} in ${region}` : c.title;
+                claims.push({
+                    uid: state.nextUid++,
+                    kind: kind.id,
+                    countryId: regionId,
+                    title,
+                    text: c.text,
+                    amount,
+                    fight: c.fight,
+                    settle: c.settle,
+                    left: S.answerMonths,
+                    total: S.answerMonths
+                });
+                events.push({
+                    month: state.month,
+                    kind: 'bad',
+                    title: `New case: ${title}`,
+                    text: `${c.text} It is on the Legal docket: settle for ${cost(amount)} or contest it (${odds}% chance). Left unanswered for ${S.answerMonths} months, it is settled.`,
+                    countryId: regionId
+                });
+                continue;
+            }
             state.pending = {
                 id: 'scrutiny',
                 source: kind.id,

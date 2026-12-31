@@ -4,9 +4,9 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { DEPTS } from '../data/initiatives';
+import { FUNDS } from '../data/initiatives';
 import { boardFactors, boardTarget, monthsToFiring, MOODS, moodIndex } from '../engine/board';
-import { DEPT_IDS } from '../engine/budget';
+import { FUND_IDS } from '../engine/budget';
 import { marketingCost } from '../engine/market';
 import { periodReport, type PeriodReport, type PeriodSummary } from '../engine/periods';
 import { BAND_NAMES, SCRUTINY_KINDS } from '../engine/scrutiny';
@@ -41,7 +41,7 @@ const tiles = computed(() => [
     {
         label: 'Share price',
         value: `$${o.value.price.toFixed(2)}`,
-        sub: `Goal $${RULES.stock.target} · ${o.value.listed ? 'listed' : 'private'}`,
+        sub: `Next milestone $${o.value.goal.toLocaleString('en-US')} · ${o.value.listed ? 'listed' : 'private'}`,
         met: o.value.priceMet
     },
     { label: 'Global share', value: pct(o.value.share, 1), sub: `${o.value.markets} of 5 regions` },
@@ -264,7 +264,7 @@ watch(() => game.state, render);
 // --- Budgets and last month's detail ---
 const grossMargin = computed(() => f.value.revenue - f.value.cogs);
 const budgetRows = computed(() =>
-    DEPTS.map((d) => ({
+    FUNDS.map((d) => ({
         ...d,
         share: p.value.budgetShare[d.id],
         team: staffIn(p.value, d.id),
@@ -275,7 +275,7 @@ const budgetRows = computed(() =>
     }))
 );
 const sum = (key: 'budgetShare' | 'lastFunded' | 'funds' | 'spent') =>
-    DEPT_IDS.reduce((total, d) => total + p.value[key][d], 0);
+    FUND_IDS.reduce((total, d) => total + p.value[key][d], 0);
 const budgetTotals = computed(() => ({
     share: sum('budgetShare'),
     funded: sum('lastFunded'),
@@ -289,6 +289,8 @@ const lines = computed(() => [
     ['Gross margin', f.value.revenue - f.value.cogs],
     ['Operating expenses (incl. initiatives)', -f.value.opex],
     ['  of which payroll', -f.value.payroll],
+    ...(f.value.consulting ? [['  of which consultants', -f.value.consulting]] : []),
+    ...(f.value.firms ? [['  of which consulting firms', -f.value.firms]] : []),
     ['Interest', -f.value.interest],
     ['Operating profit', f.value.profit]
 ]);
@@ -383,8 +385,9 @@ const cashLines = computed(() => [
                     </div>
                 </template>
                 <p v-else class="muted small">
-                    Listed since {{ dateLabel(stock.ipoMonth ?? 0) }}. Hold ${{ RULES.stock.target }} or more for
-                    {{ RULES.stock.holdMonths }} months to win ({{ stock.above }} so far).
+                    Listed since {{ dateLabel(stock.ipoMonth ?? 0) }}. Hold ${{ o.goal.toLocaleString('en-US') }} or
+                    more for {{ RULES.stock.holdMonths }} months to reach the next milestone ({{ stock.above }} so far,
+                    {{ o.milestones }} reached).
                 </p>
                 <div class="row">
                     <button

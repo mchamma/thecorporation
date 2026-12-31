@@ -6,6 +6,7 @@
     "severanceMonths": 2,
     "layoffBoardPenalty": 1,
     "maxParallelProjects": 3,
+    "skillSpeed": 0.1,
     "skills": [
         {
             "name": "Entry Level",
@@ -33,7 +34,8 @@
             "operations": 2500000,
             "governance": 2500000
         },
+        "salesSmoothingMonths": 6,
         "supportPerLevel": 0.5,
-        "rollbackMonths": 3
+        "consultantMultiple": 3
     }
 }

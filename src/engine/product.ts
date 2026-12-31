@@ -24,6 +24,12 @@ export function datedPenalty(genBehind: number): number {
     return Math.min(N.behindMax, N.behindAppeal * Math.max(0, genBehind));
 }
 
+/** The phone's age after a hardware refresh (a finished Product design level). A phone still ramping up is left alone. */
+export function refreshedAge(ageMonths: number): number {
+    const T = RULES.tracks;
+    return ageMonths <= T.designRefreshFloor ? ageMonths : Math.max(T.designRefreshFloor, ageMonths - T.designRefresh);
+}
+
 export function effectiveAppeal(product: ProductState): number {
     return product.baseAppeal * lifecycleMultiplier(product.ageMonths);
 }

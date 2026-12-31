@@ -2,12 +2,12 @@ import { COUNTRY_BY_ID } from '../data/countries';
 import { DEPTS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { openProblems } from './advisor';
-import { monthsToFiring } from './board';
+import { monthsToFiring, moodIndex } from './board';
 import { officerOf, ROLES } from './officers';
 import { SCRUTINY_KINDS } from './scrutiny';
-import { lapseIn, nextToLapse, supportNeed, teamDept, teamRegion, teamSize } from './staff';
+import { consultantCost, consultants, teamDept, teamRegion } from './staff';
 import { scrutinyBand } from './tracks';
-import type { AdvisorWarning, Company, Dept, GameState } from './types';
+import type { AdvisorWarning, Company, GameState, Seat } from './types';
 
 /** Something going wrong that the player can still act on. Orange is building up; red is about to cost them. */
 export interface Alert {
@@ -22,6 +22,8 @@ export interface Alert {
     /** The screen that deals with it, and for a department the region to open it in. */
     panel: AdvisorWarning['panel'];
     region?: string;
+    /** The tile to open on that department's screen. */
+    focus?: string;
 }
 
 const mo = (n: number) => `${n} mo`;
@@ -33,14 +35,30 @@ export function alerts(state: GameState, p: Company): Alert[] {
 
     if (state.board.furiousMonths > 0) {
         const left = monthsToFiring(state);
+        const furious = moodIndex(state.board.sentiment) === 0;
         out.push({
             key: 'board',
             icon: '🪑',
-            title: 'The board is furious',
-            note: `replaces you in ${mo(left)}`,
-            tone: 'bad',
+            title: furious ? 'The board is furious' : 'The board has not forgotten',
+            note: furious ? `replaces you in ${mo(left)}` : `${mo(left)} of furious left before it replaces you`,
+            tone: furious ? 'bad' : 'warn',
             progress: state.board.furiousMonths / RULES.board.fireMonths,
             panel: 'report'
+        });
+    }
+
+    for (const c of p.claims ?? []) {
+        const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
+        out.push({
+            key: `claim-${c.uid}`,
+            icon: kind.icon,
+            title: c.title,
+            note: `answer in ${mo(c.left)} or it settles for $${Math.round(c.amount / 1000)}k`,
+            tone: c.left <= 1 ? 'bad' : 'warn',
+            progress: 1 - c.left / c.total,
+            panel: 'governance',
+            region: c.countryId ?? home,
+            focus: `claim:${c.uid}`
         });
     }
 
@@ -54,31 +72,30 @@ export function alerts(state: GameState, p: Company): Alert[] {
             tone: c.left <= 1 ? 'bad' : 'warn',
             progress: 1 - c.left / c.total,
             panel: 'governance',
-            region: c.countryId ?? home
+            region: c.countryId ?? home,
+            focus: `case:${p.cases.indexOf(c)}`
         });
     }
 
     for (const key of Object.keys(p.shortMonths)) {
-        const top = nextToLapse(p, key);
-        const short = supportNeed(p, key) - teamSize(p, key);
-        if (!top || short <= 0) continue;
+        const hired = consultants(p, key);
+        if (!hired) continue;
         const dept = teamDept(key);
         const region = COUNTRY_BY_ID[teamRegion(key)] ? teamRegion(key) : home;
         const code = COUNTRY_BY_ID[teamRegion(key)]?.code;
-        const left = lapseIn(p, key);
         out.push({
             key: `short-${key}`,
             icon: '👥',
-            title: `${DEPTS.find((d) => d.id === dept)!.name}${code ? ` · ${code}` : ''} is ${short} ${short === 1 ? 'person' : 'people'} short`,
-            note: `loses ${top.def.name} ${top.held} in ${mo(left)}`,
-            tone: left <= 1 ? 'bad' : 'warn',
-            progress: (p.shortMonths[key] ?? 0) / RULES.staff.projects.rollbackMonths,
+            title: `${DEPTS.find((d) => d.id === dept)!.name}${code ? ` · ${code}` : ''}: ${hired} ${hired === 1 ? 'consultant' : 'consultants'}`,
+            note: `$${Math.round(consultantCost(p, key) / 1000)}k/mo until you hire`,
+            tone: 'warn',
+            progress: 1,
             panel: dept,
             region
         });
     }
 
-    for (const dept of Object.keys(ROLES) as Dept[]) {
+    for (const dept of Object.keys(ROLES) as Seat[]) {
         const o = officerOf(p, dept);
         if (!o || o.low <= 0) continue;
         const left = Math.max(1, RULES.officers.events.resignMonths - o.low);
@@ -89,7 +106,7 @@ export function alerts(state: GameState, p: Company): Alert[] {
             note: `leaves in ${mo(left)}`,
             tone: 'bad',
             progress: o.low / RULES.officers.events.resignMonths,
-            panel: dept,
+            panel: dept === 'legal' ? 'governance' : dept === 'governance' ? 'finance' : dept,
             region: home
         });
     }

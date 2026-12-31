@@ -1,5 +1,6 @@
 import { RULES } from '../industries/consumer-electronics';
-import { creditLimit } from './finance';
+import { termDebt, totalDebt } from './debt';
+import { creditLimit, termLimit } from './finance';
 import { expectedPrice, idleCash, idleThreshold, priceChange } from './stock';
 import { scrutinyBand } from './tracks';
 import type { Company, GameEvent, GameState, ScrutinyKind } from './types';
@@ -60,10 +61,16 @@ export function boardFactors(state: GameState, p: Company): BoardFactor[] {
     const expected = expectedPrice(state);
     if (state.month > 0) {
         const gap = price / expected - 1;
+        // Ahead counts in proportion. Behind counts by how many times over the price would have to double to
+        // catch up, so missing by a wide margin weighs far more than missing by a little.
+        const halvings = Math.log2(expected / Math.max(0.01, price));
+        const value =
+            gap >= 0 ? Math.min(B.ahead, gap * B.priceWeight) : -Math.min(B.behind, B.perHalving * halvings) * patience;
+        const miss = gap < -0.5 ? ` (${Math.round((price / expected) * 100)}% of it)` : '';
         factors.push({
             label: 'Share price',
-            detail: `$${price.toFixed(2)} against the $${expected.toFixed(2)} expected by now`,
-            value: Math.round(Math.max(-B.behind * patience, Math.min(B.ahead, gap * B.priceWeight)))
+            detail: `$${price.toFixed(2)} against the $${expected.toFixed(2)} expected by now${miss}`,
+            value: Math.round(value)
         });
     }
     const change = priceChange(state, 6);
@@ -93,11 +100,14 @@ export function boardFactors(state: GameState, p: Company): BoardFactor[] {
         });
     }
 
-    if (p.debt > 0) {
-        const used = Math.min(1, p.debt / Math.max(1, creditLimit(p)));
+    const owed = totalDebt(p);
+    if (owed > 0) {
+        // Long-term loans widen what the bank will lend, so they are measured against both limits.
+        const room = creditLimit(p) + (termDebt(p) > 0 ? termLimit(p) : 0);
+        const used = Math.min(1, owed / Math.max(1, room));
         factors.push({
             label: 'Debt',
-            detail: `${Math.round(used * 100)}% of the credit line in use`,
+            detail: `${Math.round(used * 100)}% of ${termDebt(p) > 0 ? 'what the bank will lend' : 'the credit line'} in use`,
             value: -Math.round(B.debt * used)
         });
     }
@@ -119,11 +129,19 @@ export function updateBoard(state: GameState, p: Company, events: GameEvent[]): 
     const before = moodIndex(state.board.sentiment);
     state.board.sentiment += (boardTarget(state, p) - state.board.sentiment) * B.speed;
     const after = moodIndex(state.board.sentiment);
-    state.board.furiousMonths = after === 0 ? state.board.furiousMonths + 1 : 0;
+    // The firing clock runs while the board is furious and only winds back slowly when it is not, so a
+    // dividend or one good month buys a little time, not a fresh start.
+    state.board.furiousMonths =
+        after === 0 ? state.board.furiousMonths + 1 : Math.max(0, state.board.furiousMonths - B.forgiveness);
 
     if (after === 0 && state.board.furiousMonths >= B.fireMonths) {
         state.status = 'lost';
-        state.endReason = 'The board has lost confidence in you and voted to replace the CEO. You are fired.';
+        const worst = [...boardFactors(state, p)].sort((a, b) => a.value - b.value)[0];
+        const why =
+            worst && worst.value < 0
+                ? ` What weighed most: ${worst.label.toLowerCase()} (${worst.detail.toLowerCase()}).`
+                : '';
+        state.endReason = `The board has lost confidence in you and voted to replace ${p.ceo ? `${p.ceo} as CEO` : 'the CEO'}. You are fired.${why}`;
         events.push({ month: state.month, kind: 'bad', title: 'You are fired', text: state.endReason });
         return;
     }
@@ -136,7 +154,7 @@ export function updateBoard(state: GameState, p: Company, events: GameEvent[]): 
         title: `The board is ${mood.name.toLowerCase()} ${mood.face}`,
         text:
             after === 0
-                ? `Turn things around within ${B.fireMonths} months or the board will replace you.`
+                ? `Turn things around within ${monthsToFiring(state)} months or the board will replace you.`
                 : worse
                   ? 'Confidence in you is slipping. The dashboard shows what the board is weighing.'
                   : 'Confidence in you is growing.'

@@ -1,13 +1,18 @@
+import FIRMS from '../rules/firms.json';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { factoryCost, lineCost, lineSlots, syncCapacity } from './factory';
-import { boost, vacancyBlocker } from './officers';
+import { refreshedAge } from './product';
+import { boost, emptySeats, ROLES, seatOf, vacancyBlocker } from './officers';
 import {
     crewFor,
     crewOn,
+    freePeople,
     openTeams,
+    projectEta,
     sizeScale,
     skillName,
     skillOf,
+    skillSaving,
     teamFor,
     teamProjects,
     teamRegion,
@@ -108,16 +113,20 @@ export function actionPlan(
     countryId?: string
 ): { skill: number; people: number; months: number } {
     const def = INITIATIVE_BY_ID[defId];
+    // The player's team finishes sooner when it is more skilled than the job asks. Construction is not its work.
+    const quick = (skill: number) =>
+        company.isPlayer && !isCapex(defId) ? 1 - skillSaving(company, teamFor(company, defId, countryId), skill) : 1;
     if (def.levels) {
         const next = def.levels[Math.min(timesCompleted(company, defId, countryId), def.levels.length - 1)];
         // Re-fitting a level to a new phone is a smaller job than building it the first time.
         const months = isRefit(company, defId)
             ? Math.max(1, Math.ceil(next.duration * RULES.newModel.refitTime))
             : next.duration;
-        return { skill: next.skill, people: next.people, months };
+        return { skill: next.skill, people: next.people, months: months * quick(next.skill) };
     }
     const faster = def.id === 'entry' && entryCompliance(company) >= 3;
-    return { skill: def.skill, people: def.people, months: faster ? Math.max(1, def.duration - 1) : def.duration };
+    const months = faster ? Math.max(1, def.duration - 1) : def.duration;
+    return { skill: def.skill, people: def.people, months: months * quick(def.skill) };
 }
 
 /**
@@ -191,8 +200,14 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         const { skill } = actionPlan(company, defId, countryId);
         if (skillOf(company, team) < skill)
             return `Needs a ${skillName(skill)} team (this one is ${skillName(skillOf(company, team))})`;
+        // A new market is a step for the whole company: it waits until every chief officer is in place.
+        if (defId === 'entry') {
+            const missing = emptySeats(company);
+            if (missing.length)
+                return `A new market needs the full leadership team: hire a ${missing.map((s) => ROLES[s].title).join(', ')}`;
+        }
         // Nothing new starts in a department without its chief.
-        const vacant = vacancyBlocker(company, def.dept);
+        const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
         if (vacant) return vacant;
         // A project needs somebody to do it. Construction is contracted out, so it does not.
         if (!isCapex(defId) && teamSize(company, team) <= 0) {
@@ -200,14 +215,17 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
             const name = DEPTS.find((d) => d.id === def.dept)!.name;
             return `${NOBODY}: hire into ${region ? `${region} ` : ''}${name} first`;
         }
+        // Upkeep comes first: with everyone keeping things running, a project would never move.
+        if (!isCapex(defId) && freePeople(company, team) <= 0)
+            return 'Nobody free on this team: everyone is keeping what is built running. Hire more first';
         if (!isCapex(defId) && teamProjects(company, team).length >= RULES.staff.maxParallel)
             return `This team is already running ${RULES.staff.maxParallel} projects`;
     }
     const cost = initiativeCost(company, defId, countryId);
     // The player's departments can only commit what is in their fund. Capital expenditure is the
     // exception: plants are paid for from cash or a loan, not from an operating budget.
-    if (company.isPlayer && !isCapex(defId) && cost > budgetLeft(company, def.dept)) {
-        const left = Math.round(budgetLeft(company, def.dept) / 1000);
+    if (company.isPlayer && !isCapex(defId) && cost > budgetLeft(company, seatOf(def.dept, def.id))) {
+        const left = Math.round(budgetLeft(company, seatOf(def.dept, def.id)) / 1000);
         const name = DEPTS.find((d) => d.id === def.dept)!.name;
         return `Over budget: ${name} has $${left.toLocaleString('en-US')}k available`;
     }
@@ -247,7 +265,7 @@ export function startInitiative(
     }
     company.cash -= cost;
     company.monthSpend += cost;
-    if (!isCapex(defId)) spendFrom(company, def.dept, cost);
+    if (!isCapex(defId)) spendFrom(company, seatOf(def.dept, def.id), cost);
     const people = projectCrew(company, defId, countryId);
     const work = months * people;
     company.active.push({
@@ -280,7 +298,9 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
                     97,
                     company.product.baseAppeal + 8 + 5 * nextRandom(state) + Math.round(boost(company, 'design') * 30)
                 ),
-                ageMonths: 0
+                ageMonths: 0,
+                // A launch pushed through by a consulting firm is less well tested.
+                ...(a.firm ? { rushed: true } : {})
             };
             let writeOff = Math.floor(company.inventory / 2);
             if (company.isPlayer) {
@@ -303,6 +323,16 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
             text = `Generation ${company.product.generation} launched.`;
             if (back.length)
                 text += ` ${back.map((b) => `${b.def.name} is back to level ${b.to}`).join(' and ')} until it is re-fitted to the new phone, at ${Math.round(RULES.newModel.refitCost * 100)}% of the usual cost.`;
+            break;
+        }
+        case 'design': {
+            // New hardware in the phone on sale: it is partly a newer phone.
+            const before = company.product.ageMonths;
+            company.product.ageMonths = refreshedAge(before);
+            const back = Math.round(before - company.product.ageMonths);
+            if (back > 0)
+                text =
+                    `${text} The refresh takes ${back} ${back === 1 ? 'month' : 'months'} off the phone's age.`.trim();
             break;
         }
         case 'entry':
@@ -361,6 +391,70 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
         text: company.isPlayer ? text : where ? `${company.name} — ${where}.` : text,
         countryId: a.countryId
     });
+}
+
+/**
+ * What a consulting firm offers on a running action: the months left now, the months left with the
+ * firm, the work that remains for your own team, and the fee. Null when there is nothing to offer.
+ */
+export function firmOffer(
+    company: Company,
+    a: ActiveInitiative
+): { from: number; to: number; work: number; fee: number } | null {
+    if (isCapex(a.defId) || a.firm) return null;
+    const crew = crewFor(company, a);
+    if (!(crew > 0)) return null;
+    const from = projectEta(company, a);
+    const to = Math.max(1, Math.ceil(from * RULES.firm.speed));
+    if (to >= from) return null;
+    const work = Math.min(a.work, to * crew);
+    // Priced on the action, not on salaries: the share of the whole job the firm takes over.
+    const fee = Math.ceil((a.cost * RULES.firm.costShare * ((a.work - work) / a.total)) / 1000) * 1000;
+    return { from, to, work, fee };
+}
+
+export function firmBlocker(company: Company, a: ActiveInitiative): string | null {
+    const def = INITIATIVE_BY_ID[a.defId];
+    if (isCapex(a.defId)) return 'Construction cannot be rushed';
+    if (a.firm) return `${firmName(company, a)} is already on this`;
+    const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
+    if (vacant) return vacant;
+    if (!(crewFor(company, a) > 0)) return 'Nobody is working on this: hire the team first';
+    const offer = firmOffer(company, a);
+    if (!offer) return 'This finishes next month anyway';
+    const fund = seatOf(def.dept, def.id);
+    if (offer.fee > budgetLeft(company, fund))
+        return `Over budget: the firm charges $${Math.round(offer.fee / 1000)}k and the fund has $${Math.round(budgetLeft(company, fund) / 1000)}k`;
+    if (company.cash < offer.fee) return 'Not enough cash';
+    return null;
+}
+
+/**
+ * The consulting firm for one action: each region has its own firm for each department. A
+ * company-wide action goes to the firm in the home region. Names are in src/rules/firms.json.
+ */
+export function firmName(company: Company, a: { defId: InitiativeEffect; countryId?: string }): string {
+    const def = INITIATIVE_BY_ID[a.defId];
+    const names = FIRMS as Record<string, Record<string, string>>;
+    const region = a.countryId && names[a.countryId] ? a.countryId : company.homeId;
+    return names[region]?.[seatOf(def.dept, def.id)] ?? 'a consulting firm';
+}
+
+/** Bring a consulting firm in on one running action: a one-off fee, and the time left is cut. */
+export function hireFirm(company: Company, uid: number): string | null {
+    const a = company.active.find((x) => x.uid === uid);
+    if (!a) return 'That action is no longer running';
+    const blocker = firmBlocker(company, a);
+    if (blocker) return blocker;
+    const offer = firmOffer(company, a)!;
+    const def = INITIATIVE_BY_ID[a.defId];
+    company.cash -= offer.fee;
+    company.monthSpend += offer.fee;
+    company.firmFees = (company.firmFees ?? 0) + offer.fee;
+    spendFrom(company, seatOf(def.dept, def.id), offer.fee);
+    a.work = offer.work;
+    a.firm = true;
+    return null;
 }
 
 /** Units of capacity a finished expansion adds: what was paid for at the price when it started. */

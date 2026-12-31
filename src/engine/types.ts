@@ -1,5 +1,6 @@
 export type Dept = 'growth' | 'product' | 'operations' | 'governance';
-export type DeptBudgets = Record<Dept, number>;
+/** One amount per fund. Legal and Finance each have their own; `governance` is the Finance fund. */
+export type DeptBudgets = Record<Seat, number>;
 
 export type PricePosition = 'budget' | 'standard' | 'premium';
 export type MarketPhase = 'Entering' | 'Growing' | 'Established' | 'Saturated';
@@ -29,6 +30,7 @@ export type TrackId =
     | 'direct_store'
     | 'design'
     | 'performance'
+    | 'os'
     | 'ecosystem'
     | 'nextgen'
     | 'cost_engineering'
@@ -101,6 +103,8 @@ export interface MarketPosition {
     capacity: number;
     inventory: number;
     forecast: number;
+    /** The demand the last plan was made from, so the next one can follow the trend. */
+    lastDemand?: number;
     /** Whether unmet demand here may be filled with stock shipped from the home region. */
     transfer: boolean;
     /** Last month: units made here, and units shipped in from the home region. */
@@ -118,6 +122,8 @@ export interface ProductState {
     generation: number;
     baseAppeal: number;
     ageMonths: number;
+    /** This generation was finished by a consulting firm: recalls are likelier while it is new. */
+    rushed?: boolean;
 }
 
 export interface ActiveInitiative {
@@ -130,6 +136,8 @@ export interface ActiveInitiative {
     /** The crew the action is planned for. */
     people: number;
     cost: number;
+    /** A consulting firm has been brought in to speed this up; it can be done once. */
+    firm?: boolean;
 }
 
 export interface MonthFinancials {
@@ -144,6 +152,10 @@ export interface MonthFinancials {
     marketingCost: number;
     /** Salaries paid this month, included in cashOpex. */
     payroll: number;
+    /** One-off fees paid to consulting firms this month, included in opex. */
+    firms?: number;
+    /** Consultants covering for teams that were too small, included in cashOpex. */
+    consulting?: number;
     /** Freight paid to ship stock from the home region, included in cashOpex. */
     shipping: number;
     /** Unit-cost savings from local warehouses and assembly, realised when units sell. */
@@ -163,6 +175,10 @@ export interface Company {
     homeId: string;
     /** Country the headquarters is in (player only). Its region is the home market. */
     hq?: string;
+    /** The player's own name, as chief executive. */
+    ceo?: string;
+    /** Lessons the CEO has learned, the one being studied, and the month each learned action is ready again. */
+    ceoLessons?: { learned: string[]; studying?: { id: string; left: number }; ready: Record<string, number> };
     cash: number;
     debt: number;
     receivables: number;
@@ -187,27 +203,40 @@ export interface Company {
     skill: Record<string, number>;
     training: Record<string, number>;
     /** The chief officer of each department; a department without one cannot start anything new. */
-    officers: Partial<Record<Dept, Officer>>;
+    officers: Partial<Record<Seat, Officer>>;
     /** The shortlist for each empty seat. */
-    candidates: Partial<Record<Dept, Candidate[]>>;
+    candidates: Partial<Record<Seat, Candidate[]>>;
     /** Month of the last renegotiation or outside offer. */
     officerEvent: number;
     /** A rival that hired one of the player's officers sells a little better until this month. */
-    poached?: { dept: Dept; until: number };
+    poached?: { dept: Seat; until: number };
+    /**
+     * Sales behind each team, smoothed over recent months (by region id, or `hq` for the whole company).
+     * The people a team needs follow this, so a jump in sales raises the number gradually. Absent in older saves.
+     */
+    salesAvg?: Record<string, number>;
     /** Month closes each team has spent too small for the levels it holds; a level is lost when it runs out. */
     shortMonths: Record<string, number>;
     /** Generations this company's phone is behind the newest one on sale from anyone else. */
     genBehind: number;
+    /** Cases waiting for an answer on the Legal docket. */
+    claims?: Claim[];
+    /** Consulting-firm fees paid since the last month close. */
+    firmFees?: number;
     /** Levels a new phone generation set back, by track: each can be re-fitted to the new model at a discount. */
     refit: Partial<Record<InitiativeEffect, number>>;
     /** The month a regulator last brought a case in each region: one region is not hit twice in quick succession. */
     lastLocalCase: Record<string, number>;
+    /** Long-term loans being repaid. Absent in older saves. */
+    termLoans?: TermLoan[];
     /** Contested cases waiting for a ruling. */
     cases: CourtCase[];
     supplyResilience: number;
     /** Outside scrutiny, 0-100 each. Only the player is scrutinised. */
     scrutiny: Record<ScrutinyKind, number>;
     forecast: number;
+    /** Rivals: the demand the last plan was made from. */
+    lastWanted?: number;
     product: ProductState;
     markets: Record<string, MarketPosition>;
     active: ActiveInitiative[];
@@ -232,6 +261,8 @@ export interface Modifier {
     label: string;
 }
 
+/** A chief officer's seat: one for each department, and a second in Governance for its legal side. */
+export type Seat = Dept | 'legal';
 export type PayLevel = 'below' | 'market' | 'above';
 export type OfficerTrait =
     | 'brand'
@@ -240,6 +271,9 @@ export type OfficerTrait =
     | 'design'
     | 'shipper'
     | 'platform'
+    | 'litigator'
+    | 'negotiator'
+    | 'collector'
     | 'cost'
     | 'scaler'
     | 'logistics'
@@ -272,6 +306,16 @@ export interface Officer extends Candidate {
     low: number;
 }
 
+/** A long-term loan: repaid in equal monthly parts at a rate fixed when it was signed. */
+export interface TermLoan {
+    principal: number;
+    /** Principal repaid each month. */
+    payment: number;
+    rate: number;
+    /** Months left. */
+    left: number;
+}
+
 /** A case the company chose to contest, waiting for its ruling. */
 export interface CourtCase {
     kind: ScrutinyKind;
@@ -280,16 +324,37 @@ export interface CourtCase {
     title: string;
     /** What settling would have cost; losing costs a multiple of it. */
     amount: number;
+    /** An ordinary case from the docket: its ruling goes to the news without stopping the game. */
+    quiet?: boolean;
     /** Month closes until the ruling, and how long the case runs in all. */
     left: number;
     total: number;
 }
 
+/** A case waiting on the Legal docket for the player to settle or contest it. */
+export interface Claim {
+    uid: number;
+    kind: ScrutinyKind;
+    countryId?: string;
+    title: string;
+    text: string;
+    /** What settling costs. */
+    amount: number;
+    /** Button labels for contesting and settling. */
+    fight: string;
+    settle: string;
+    /** Month closes left to answer, and how long it was given. Unanswered, it is settled. */
+    left: number;
+    total: number;
+}
+
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
 export interface PendingDecision {
     /** A `verdict` only reports how a contested case ended: there is nothing to choose. */
-    id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny' | 'verdict' | 'officer_raise' | 'officer_offer';
+    id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny' | 'verdict' | 'milestone' | 'officer_raise' | 'officer_offer';
     /** For officer decisions: whose seat. */
-    dept?: Dept;
+    dept?: Seat;
     /** For scrutiny cases: who brought it. */
     source?: ScrutinyKind;
     title: string;
@@ -309,7 +374,7 @@ export interface AdvisorWarning {
     title: string;
     text: string;
     /** Screen the warning's button opens. */
-    panel: Dept | 'report' | 'budget';
+    panel: Dept | 'finance' | 'report' | 'budget';
     action: string;
 }
 
@@ -386,7 +451,11 @@ export interface GameState {
         public: boolean;
         ipoMonth: number | null;
         dividends: number;
+        /** The month new shares were last sold to investors. Absent until the first raise. */
+        lastRaise?: number;
         above: number;
+        /** Share price milestones reached so far. Absent until the first. */
+        milestones?: number;
         /** Months in a row the price has sat on its floor. */
         floor: number;
     };
@@ -396,28 +465,36 @@ export interface GameState {
     budgetDue: boolean;
     log: GameEvent[];
     history: HistoryPoint[];
+    /** How much of strong play the board expects of the share price. Absent in older saves: normal. */
+    difficulty?: Difficulty;
     status: 'playing' | 'won' | 'lost';
     endReason: string;
 }
 
 export type GameCommand =
     | { type: 'startInitiative'; defId: InitiativeEffect; countryId?: string }
+    | { type: 'hireFirm'; uid: number }
+    | { type: 'answerClaim'; uid: number; settle: boolean }
     | { type: 'setPricePosition'; position: PricePosition }
     | { type: 'setPriceOffset'; countryId: string; offset: number }
     | { type: 'setBudgets'; shares: DeptBudgets; start?: DeptBudgets }
-    | { type: 'moveFunds'; dept: Dept; amount: number }
+    | { type: 'moveFunds'; dept: Seat; amount: number }
     | { type: 'loan'; amount: number }
     | { type: 'repay'; amount: number }
+    | { type: 'termLoan'; amount: number }
+    | { type: 'raiseEquity'; size: number }
     | { type: 'hire'; team: string; steps?: number; people?: number }
     | { type: 'layOff'; team: string; steps?: number; people?: number }
     | { type: 'train'; team: string }
-    | { type: 'hireOfficer'; dept: Dept; index: number }
-    | { type: 'setOfficerPay'; dept: Dept; pay: PayLevel }
+    | { type: 'hireOfficer'; dept: Seat; index: number }
+    | { type: 'setOfficerPay'; dept: Seat; pay: PayLevel }
     | { type: 'setTransfer'; countryId: string; on: boolean }
     | { type: 'setShifts'; countryId: string; shifts: number }
     | { type: 'launchIpo' }
     | { type: 'payDividend'; amount: number }
     | { type: 'resolveDecision'; option: number }
+    | { type: 'ceoStudy'; lesson: string }
+    | { type: 'ceoAct'; lesson: string }
     | { type: 'dismissWarning' };
 
 export interface CommandResult {

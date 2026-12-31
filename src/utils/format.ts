@@ -1,5 +1,5 @@
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const START_YEAR = 2030;
+const START_YEAR = 2020;
 
 export function money(n: number): string {
     const sign = n < 0 ? '−' : '';

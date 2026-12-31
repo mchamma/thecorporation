@@ -1,3 +1,4 @@
+import { splitLegalFund } from '../engine/budget';
 import { openDB } from 'idb';
 import type { GameState } from '../engine/types';
 
@@ -23,7 +24,9 @@ export async function loadGame(): Promise<GameState | null> {
     try {
         const record = await (await db()).get(STORE, SLOT);
         if (!record || record.saveVersion !== SAVE_VERSION || record.state?.version !== SAVE_VERSION) return null;
-        return record.state as GameState;
+        const state = record.state as GameState;
+        for (const c of state.companies) splitLegalFund(c);
+        return state;
     } catch {
         return null;
     }

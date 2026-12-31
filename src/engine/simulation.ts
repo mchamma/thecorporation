@@ -2,19 +2,21 @@ import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { PLAYER_COLOR, RIVALS, RULES } from '../industries/consumer-electronics';
 import { moveFunds, seedFunds, validShares, validStartFunds, zeroBudgets } from './budget';
 import { checkAdvisor } from './advisor';
+import { act, progressLessons, study } from './ceo';
 import { runCompetitors } from './competition';
 import { updateBoard } from './board';
 import { resolveDecision, rollEvent } from './events';
-import { closeMonth, emptyFinancials, repayLoan, takeLoan } from './finance';
-import { progressInitiatives, startInitiative } from './initiatives';
+import { closeMonth, emptyFinancials, repayLoan, takeLoan, takeTermLoan } from './finance';
+import { hireFirm, progressInitiatives, startInitiative } from './initiatives';
 import { setShifts, syncCapacity } from './factory';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
-import { boost, hireOfficer, openShortlists, setOfficerPay, updateOfficers } from './officers';
-import { updateCases, updateScrutiny } from './scrutiny';
-import { hire, layOff, openTeams, progressTraining, train, updateSupport } from './staff';
-import { launchIpo, payDividend, updateStock } from './stock';
-import type { CommandResult, Company, GameCommand, GameEvent, GameState, TickResult } from './types';
+import { hireOfficer, openShortlists, setOfficerPay, updateOfficers } from './officers';
+import { ageingRate } from './tracks';
+import { answerClaim, updateCases, updateScrutiny } from './scrutiny';
+import { hire, layOff, openTeams, progressTraining, train, updateSalesAvg, updateSupport } from './staff';
+import { launchIpo, payDividend, raiseEquity, updateStock } from './stock';
+import type { CommandResult, Company, Difficulty, GameCommand, GameEvent, GameState, TickResult } from './types';
 
 const MAX_LOG = 300;
 
@@ -93,12 +95,21 @@ function makeCompany(
 /** Phones the home factory expects to sell in the first month. */
 const GAME_START_BATCH = 50;
 
-export function createGame(opts: { seed: number; homeId: string; name?: string; hq?: string }): GameState {
+export function createGame(opts: {
+    seed: number;
+    homeId: string;
+    name?: string;
+    hq?: string;
+    ceo?: string;
+    difficulty?: Difficulty;
+}): GameState {
     const homeId = COUNTRY_BY_ID[opts.homeId] ? opts.homeId : 'na';
     const companies = [
         makeCompany('player', opts.name?.trim() || 'Your Corporation', PLAYER_COLOR, true, homeId, RULES.startAppeal)
     ];
     if (opts.hq) companies[0].hq = opts.hq;
+    const ceo = opts.ceo?.trim();
+    if (ceo) companies[0].ceo = ceo;
     const taken = new Set([homeId]);
     for (const r of RIVALS) {
         const home = r.homes.find((h) => !taken.has(h))!;
@@ -115,6 +126,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
         demand: {},
         modifiers: [],
         pending: null,
+        difficulty: opts.difficulty ?? 'normal',
         warning: null,
         advisor: { fired: [], streaks: {} },
         board: { sentiment: RULES.board.start, furiousMonths: 0 },
@@ -134,7 +146,7 @@ export function createGame(opts: { seed: number; homeId: string; name?: string; 
                 month: 0,
                 kind: 'info',
                 title: 'Day one',
-                text: `You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that. Start by hiring the chief officers who will run your departments.`,
+                text: `${ceo ? `Welcome, ${ceo}. ` : ''}You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that. Start by hiring the chief officers who will run your departments.`,
                 countryId: homeId
             }
         ],
@@ -160,6 +172,10 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
     switch (cmd.type) {
         case 'startInitiative':
             return startInitiative(state, player, cmd.defId, cmd.countryId);
+        case 'hireFirm':
+            return hireFirm(player, cmd.uid);
+        case 'answerClaim':
+            return answerClaim(state, player, cmd.uid, cmd.settle);
         case 'setPricePosition':
             if (!RULES.pricePositions[cmd.position]) return 'Unknown price positioning';
             player.pricePosition = cmd.position;
@@ -202,6 +218,10 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             return takeLoan(player, cmd.amount);
         case 'repay':
             return repayLoan(player, cmd.amount);
+        case 'termLoan':
+            return takeTermLoan(player, state.month, cmd.amount);
+        case 'raiseEquity':
+            return raiseEquity(state, player, cmd.size);
         case 'hire':
             return hire(player, cmd.team, cmd.steps ?? 1, cmd.people);
         case 'layOff':
@@ -218,6 +238,10 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             return payDividend(state, player, cmd.amount);
         case 'resolveDecision':
             return resolveDecision(state, player, cmd.option);
+        case 'ceoStudy':
+            return study(state, player, cmd.lesson);
+        case 'ceoAct':
+            return act(state, player, cmd.lesson);
         case 'dismissWarning':
             if (!state.warning) return 'No warning to dismiss';
             state.warning = null;
@@ -252,6 +276,7 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     runCompetitors(state);
     progressInitiatives(state, events);
     progressTraining(state, events);
+    progressLessons(state, getPlayer(state), events);
 
     // 3. Product ageing, organic market growth and expiring modifiers.
     state.modifiers = state.modifiers.filter((m) => m.until >= state.month);
@@ -263,7 +288,7 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
         );
         c.genBehind = Math.max(0, newest - c.product.generation);
         // A platform-minded CTO keeps the phone fresh for longer.
-        c.product.ageMonths += 1 - boost(c, 'platform');
+        c.product.ageMonths += ageingRate(c);
         if (!c.bankrupt) growMarkets(c, c.isPlayer ? undefined : player);
     }
 
@@ -295,6 +320,7 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     // Chief officers: loyalty moves, and one of them may want to talk.
     updateOfficers(state, player, events);
     // Teams too small for what they have built are warned, then start losing levels.
+    updateSalesAvg(player);
     updateSupport(state, player, events);
 
     updateStock(state, player);

@@ -1,0 +1,37 @@
+{
+    "na": {
+        "growth": "Harlow & Pike Brand Partners",
+        "product": "Redwood Systems Group",
+        "operations": "Great Lakes Operations Partners",
+        "legal": "Whitcombe Sterling LLP",
+        "governance": "Ashford Capital Advisors"
+    },
+    "eu": {
+        "growth": "Atelier Vasseur",
+        "product": "Lindqvist Technik",
+        "operations": "Rhein Logistik Beratung",
+        "legal": "Van der Meer & Holt Advocaten",
+        "governance": "Albrecht Treuhand"
+    },
+    "as": {
+        "growth": "Lotus Bridge Marketing",
+        "product": "Shenlan Engineering Works",
+        "operations": "Pearl Delta Supply Partners",
+        "legal": "Tan & Iyer Legal",
+        "governance": "Minato Financial Advisory"
+    },
+    "sa": {
+        "growth": "Estúdio Araújo",
+        "product": "Andes Ingeniería",
+        "operations": "Paraná Operaciones",
+        "legal": "Salazar Figueroa Abogados",
+        "governance": "Cordillera Finanzas"
+    },
+    "af": {
+        "growth": "Baobab Creative",
+        "product": "Savanna Tech Partners",
+        "operations": "Cape Corridor Logistics",
+        "legal": "Okonkwo & Mensah Attorneys",
+        "governance": "Nile Delta Advisory"
+    }
+}

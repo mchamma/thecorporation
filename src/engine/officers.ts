@@ -10,7 +10,8 @@ import type {
     Officer,
     OfficerTrait,
     PayLevel,
-    PendingDecision
+    PendingDecision,
+    Seat
 } from './types';
 
 /**
@@ -20,19 +21,29 @@ import type {
  * move their loyalty, and a restless officer asks for more or gets an offer from a rival.
  */
 const O = RULES.officers;
-const DEPT_ORDER: Dept[] = ['growth', 'product', 'operations', 'governance'];
+const DEPT_ORDER: Seat[] = ['growth', 'product', 'operations', 'legal', 'governance'];
 
-export const ROLES: Record<Dept, { title: string; name: string; dept: string }> = {
+/**
+ * The seat that has to be filled for work to start, which is also the fund that pays for it: a department's own chief, except in Governance,
+ * where the CLO runs Compliance, Legal and the team, and the CFO runs Audit.
+ */
+export function seatOf(dept: Dept, trackId?: string): Seat {
+    if (dept !== 'governance') return dept;
+    return trackId === 'audit' ? 'governance' : 'legal';
+}
+
+export const ROLES: Record<Seat, { title: string; name: string; dept: string }> = {
     growth: { title: 'CMO', name: 'Chief Marketing Officer', dept: 'Marketing' },
-    product: { title: 'CTO', name: 'Chief Technology Officer', dept: 'Product' },
+    product: { title: 'CTO', name: 'Chief Technology Officer', dept: 'Engineering' },
     operations: { title: 'COO', name: 'Chief Operating Officer', dept: 'Operations' },
-    governance: { title: 'CFO', name: 'Chief Financial Officer', dept: 'Governance' }
+    legal: { title: 'CLO', name: 'Chief Legal Officer', dept: 'Legal' },
+    governance: { title: 'CFO', name: 'Chief Financial Officer', dept: 'Finance' }
 };
 
 const pc = (n: number) => `${Math.round(n * 1000) / 10}%`;
 
 /** What each trait is called and what it does at a given strength. The sizes used by the engine are in `traitValue`. */
-export const TRAITS: Record<OfficerTrait, { dept: Dept; name: string; effect: (s: number) => string }> = {
+export const TRAITS: Record<OfficerTrait, { dept: Seat; name: string; effect: (s: number) => string }> = {
     brand: { dept: 'growth', name: 'Brand builder', effect: (s) => `Awareness builds ${pc(s)} faster in every region` },
     channels: {
         dept: 'growth',
@@ -45,7 +56,7 @@ export const TRAITS: Record<OfficerTrait, { dept: Dept; name: string; effect: (s
         name: 'Design lead',
         effect: (s) => `Each new generation launches with ${Math.round(s * 30)} more appeal`
     },
-    shipper: { dept: 'product', name: 'Fast shipper', effect: (s) => `Product projects are ${pc(s)} smaller jobs` },
+    shipper: { dept: 'product', name: 'Fast shipper', effect: (s) => `Engineering projects are ${pc(s)} smaller jobs` },
     platform: { dept: 'product', name: 'Platform thinker', effect: (s) => `The phone ages ${pc(s)} more slowly` },
     cost: { dept: 'operations', name: 'Cost cutter', effect: (s) => `Each phone costs ${pc(s / 2)} less to make` },
     scaler: { dept: 'operations', name: 'Scaler', effect: (s) => `Factories and lines cost ${pc(s)} less to build` },
@@ -59,8 +70,23 @@ export const TRAITS: Record<OfficerTrait, { dept: Dept; name: string; effect: (s
         name: 'Banker',
         effect: (s) => `Interest ${pc(s / 5)} points lower and a credit line ${pc(s)} bigger`
     },
-    compliance: {
+    collector: {
         dept: 'governance',
+        name: 'Tight collector',
+        effect: (s) => `Customers pay ${pc(s)} of what they owe sooner each month`
+    },
+    litigator: {
+        dept: 'legal',
+        name: 'Courtroom fighter',
+        effect: (s) => `Your chance of winning a contested case is ${pc(s)} points higher`
+    },
+    negotiator: {
+        dept: 'legal',
+        name: 'Dealmaker',
+        effect: (s) => `Settlements cost ${pc(s * 2)} less`
+    },
+    compliance: {
+        dept: 'legal',
         name: 'Compliance veteran',
         effect: (s) => `Scrutiny pressure is ${pc(s)} lower`
     },
@@ -70,9 +96,9 @@ export const TRAITS: Record<OfficerTrait, { dept: Dept; name: string; effect: (s
         effect: (s) => `The share price trades ${pc(s / 2)} higher`
     }
 };
-const TRAITS_OF = (dept: Dept) => (Object.keys(TRAITS) as OfficerTrait[]).filter((t) => TRAITS[t].dept === dept);
+const TRAITS_OF = (dept: Seat) => (Object.keys(TRAITS) as OfficerTrait[]).filter((t) => TRAITS[t].dept === dept);
 
-export function officerOf(company: Company, dept: Dept): Officer | undefined {
+export function officerOf(company: Company, dept: Seat): Officer | undefined {
     return company.officers?.[dept];
 }
 
@@ -97,7 +123,7 @@ const round = (n: number) => Math.round(n / 500) * 500;
 export function salaryAt(company: Company, rate: number, pay: PayLevel): number {
     return round(marketRate(company) * rate * O.payLevels[pay]);
 }
-export function officerSalary(company: Company, dept: Dept): number {
+export function officerSalary(company: Company, dept: Seat): number {
     const o = officerOf(company, dept);
     return o ? salaryAt(company, o.rate, o.pay) : 0;
 }
@@ -109,7 +135,7 @@ export function signingFee(company: Company, c: Candidate): number {
 // --- Hiring ---
 
 /** A fresh shortlist of three for one seat: one of each standing, each with a different trait. */
-export function shortlist(state: GameState, company: Company, dept: Dept): void {
+export function shortlist(state: GameState, company: Company, dept: Seat): void {
     const traits = TRAITS_OF(dept);
     // Shuffle the traits so the star is not always the same kind of person.
     for (let i = traits.length - 1; i > 0; i--) {
@@ -139,23 +165,28 @@ export function openShortlists(state: GameState, company: Company): void {
 
 /** How a blocker starts when a department has no chief. */
 export const VACANT = 'No';
-export function vacancyBlocker(company: Company, dept: Dept): string | null {
+export function vacancyBlocker(company: Company, dept: Seat): string | null {
     if (!company.isPlayer || officerOf(company, dept)) return null;
     return `No ${ROLES[dept].title}: hire one to run ${ROLES[dept].dept}`;
 }
 
-export function hireOfficerBlocker(company: Company, dept: Dept, index: number): string | null {
+/** The chief officers' seats nobody sits in, in the order they are listed. */
+export function emptySeats(company: Company): Seat[] {
+    return DEPT_ORDER.filter((seat) => !officerOf(company, seat));
+}
+
+export function hireOfficerBlocker(company: Company, dept: Seat, index: number): string | null {
     if (officerOf(company, dept)) return `You already have a ${ROLES[dept].title}`;
     const c = company.candidates[dept]?.[index];
     if (!c) return 'No such candidate';
     const fee = signingFee(company, c);
     if (fee > budgetLeft(company, dept))
-        return `Over budget: the signing fee is $${Math.round(fee / 1000)}k and ${ROLES[dept].dept} has $${Math.round(budgetLeft(company, dept) / 1000)}k`;
+        return `Over budget: the signing fee is $${Math.round(fee / 1000)}k and the fund has $${Math.round(budgetLeft(company, dept) / 1000)}k`;
     if (company.cash < fee) return 'Not enough cash';
     return null;
 }
 
-export function hireOfficer(state: GameState, company: Company, dept: Dept, index: number): string | null {
+export function hireOfficer(state: GameState, company: Company, dept: Seat, index: number): string | null {
     const blocker = hireOfficerBlocker(company, dept, index);
     if (blocker) return blocker;
     const c = company.candidates[dept]![index];
@@ -186,7 +217,7 @@ export function hireOfficer(state: GameState, company: Company, dept: Dept, inde
     return null;
 }
 
-export function setOfficerPay(company: Company, dept: Dept, pay: PayLevel): string | null {
+export function setOfficerPay(company: Company, dept: Seat, pay: PayLevel): string | null {
     const o = officerOf(company, dept);
     if (!o) return `There is no ${ROLES[dept].title}`;
     if (!(pay in O.payLevels)) return 'Unknown pay level';
@@ -198,7 +229,7 @@ export function setOfficerPay(company: Company, dept: Dept, pay: PayLevel): stri
 }
 
 /** Laying people off in a department unsettles its chief. */
-export function noteLayoff(company: Company, dept: Dept): void {
+export function noteLayoff(company: Company, dept: Seat): void {
     const o = officerOf(company, dept);
     if (o) o.loyalty = clamp(o.loyalty + O.loyalty.layoff);
 }
@@ -217,7 +248,7 @@ export function loyaltyMood(loyalty: number) {
 }
 
 /** What moves an officer's loyalty this month, for the engine and for showing the player why. */
-export function loyaltyFactors(state: GameState, company: Company, dept: Dept): { label: string; value: number }[] {
+export function loyaltyFactors(state: GameState, company: Company, dept: Seat): { label: string; value: number }[] {
     const o = officerOf(company, dept);
     if (!o) return [];
     const L = O.loyalty;
@@ -236,7 +267,7 @@ export function loyaltyFactors(state: GameState, company: Company, dept: Dept): 
     return out;
 }
 
-function leave(state: GameState, company: Company, dept: Dept, events: GameEvent[], poached: boolean): string {
+function leave(state: GameState, company: Company, dept: Seat, events: GameEvent[], poached: boolean): string {
     const o = officerOf(company, dept)!;
     delete company.officers[dept];
     shortlist(state, company, dept);
@@ -257,6 +288,8 @@ export function updateOfficers(state: GameState, company: Company, events: GameE
     const E = O.events;
     for (const dept of DEPT_ORDER) {
         const o = officerOf(company, dept);
+        // An empty seat always has a shortlist, including a seat added since the game was saved.
+        if (!o && !company.candidates[dept]) shortlist(state, company, dept);
         if (!o) continue;
         if (o.onboarding > 0) o.onboarding -= 1;
         o.loyalty = clamp(o.loyalty + loyaltyFactors(state, company, dept).reduce((sum, f) => sum + f.value, 0));
@@ -290,7 +323,7 @@ const k = (n: number) => `$${Math.round(n / 1000).toLocaleString('en-US')}k`;
 const up = (pay: PayLevel): PayLevel => (pay === 'below' ? 'market' : 'above');
 const PAY_NAMES: Record<PayLevel, string> = { below: 'below market', market: 'at market', above: 'above market' };
 
-function raiseDecision(company: Company, dept: Dept): PendingDecision {
+function raiseDecision(company: Company, dept: Seat): PendingDecision {
     const o = officerOf(company, dept)!;
     const now = officerSalary(company, dept);
     const next = salaryAt(company, o.rate, up(o.pay));
@@ -317,7 +350,7 @@ export function counterChance(loyalty: number): number {
     return Math.max(0.1, Math.min(0.9, loyalty / 60));
 }
 
-function offerDecision(company: Company, dept: Dept): PendingDecision {
+function offerDecision(company: Company, dept: Seat): PendingDecision {
     const o = officerOf(company, dept)!;
     const now = officerSalary(company, dept);
     const top = salaryAt(company, o.rate, 'above');

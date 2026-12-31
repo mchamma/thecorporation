@@ -17,7 +17,7 @@ export const MAP_MODES: { id: MapMode; name: string }[] = [
     { id: 'competition', name: 'Rivals' },
     { id: 'supply', name: 'Supply' }
 ];
-export type Panel = Dept | 'report' | 'news' | 'budget' | 'share' | null;
+export type Panel = Dept | 'finance' | 'report' | 'news' | 'budget' | 'share' | 'ceo' | null;
 
 /** Real milliseconds per simulated month at 1x speed. */
 const MONTH_MS = 10_000;
@@ -28,8 +28,14 @@ export const useGameStore = defineStore('game', () => {
     const speed = ref(0);
     const monthProgress = ref(0);
     const selectedCountryId = ref<string | null>(null);
+    /** The tile a department screen should open on, set by whatever sent the player there. */
+    const focus = ref('');
+    /** The running action whose consulting-firm offer is open, by uid. */
+    const firmUid = ref<number | null>(null);
     const mapMode = ref<MapMode>('share');
     const panel = ref<Panel>(null);
+    /** The screen the budget dialog goes back to when it closes. */
+    const budgetBack = ref<Panel>(null);
     /** Region tab shown in the department menus: a region id, or 'hq' for the company-wide teams. */
     const deptRegion = ref('');
     const toast = ref('');
@@ -52,8 +58,8 @@ export const useGameStore = defineStore('game', () => {
     );
 
     /** Time stands still while a department screen is open, and picks up at the same speed when it closes. */
-    const DEPT_PANELS: Panel[] = ['growth', 'product', 'operations', 'governance'];
-    const held = computed(() => DEPT_PANELS.includes(panel.value));
+    const DEPT_PANELS: Panel[] = ['growth', 'product', 'operations', 'governance', 'finance'];
+    const held = computed(() => DEPT_PANELS.includes(panel.value) || firmUid.value !== null);
 
     function notify(message: string, ms = 2600) {
         toast.value = message;
@@ -127,10 +133,10 @@ export const useGameStore = defineStore('game', () => {
         startLoop();
     }
 
-    function newGame(homeId: string, name: string, hq?: string) {
+    function newGame(homeId: string, name: string, hq?: string, ceo?: string) {
         startMusic();
         const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0;
-        begin(createGame({ seed, homeId, name, hq }));
+        begin(createGame({ seed, homeId, name, hq, ceo }));
         persist();
     }
 
@@ -174,8 +180,10 @@ export const useGameStore = defineStore('game', () => {
     }
 
     /** Open a department menu on one region's tab. */
-    function openDept(dept: Dept, regionId: string) {
+    /** Open a department screen in a region, optionally with one of its tiles already selected. */
+    function openDept(dept: Dept, regionId: string, tile = '') {
         deptRegion.value = regionId;
+        focus.value = tile;
         panel.value = dept;
     }
 
@@ -195,8 +203,11 @@ export const useGameStore = defineStore('game', () => {
         selectedCountryId,
         mapMode,
         panel,
+        budgetBack,
         deptRegion,
         openDept,
+        focus,
+        firmUid,
         toast,
         hasSave,
         player,

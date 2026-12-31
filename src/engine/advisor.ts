@@ -75,9 +75,9 @@ const CHECKS: Check[] = [
         ignored: (_s, p) => p.product.ageMonths >= A.productAge && !building(p, 'nextgen'),
         build: (_s, p) => ({
             title: 'Your phone is showing its age',
-            text: `Generation ${p.product.generation} is ${Math.round(p.product.ageMonths)} months old and its appeal is fading a little more every month. Rivals with newer phones will take your buyers. Start the next generation in Product.`,
+            text: `Generation ${p.product.generation} is ${Math.round(p.product.ageMonths)} months old and its appeal is fading a little more every month. Rivals with newer phones will take your buyers. Start the next generation in Engineering.`,
             panel: 'product',
-            action: 'Open Product'
+            action: 'Open Engineering'
         })
     },
     {

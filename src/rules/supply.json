@@ -1,6 +1,7 @@
 {
     "startCapacity": 1250,
     "productionBuffer": 1.1,
+    "forecastTrendCap": 0.25,
     "upkeepPerUnitOfCapacity": 15,
     "expansionCostPerUnit": 220,
     "expansionShare": 0.5,

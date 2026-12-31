@@ -35,6 +35,18 @@ Borrowing (`finance`):
 
 The starting factory is `home` in supply.json, and the starting team size is `startingTeam` in staff.json.
 
+## expectations.json
+
+What the board measures the share price against.
+
+| Field         | Meaning                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `reference`   | The share price strong play reaches at the end of each year (first number = end of year 1), by home region |
+| `difficulty`  | The share of the reference the board expects: `easy`, `normal`, `hard`. A new game is `normal`             |
+| `afterGrowth` | Yearly growth of the reference after its last year (1.03 = 3%)                                             |
+
+The reference is measured, not designed. After a balance change that moves share prices, measure it again with `VITE_REFERENCE=1 npx vitest run balance` (slow: 40 games of 25 years) and copy the printed lines in. The numbers in the file are the 75th percentile of eight games, averaged over three years from year 8 on and never falling. South America and Africa use games that also sell shares when cash runs short, because the scripted CEO does not survive there otherwise; Africa uses its best game, since only one of eight survived.
+
 ## rivals.json
 
 How fast the two rival companies grow.
@@ -57,16 +69,18 @@ How fast the two rival companies grow.
 | `severanceMonths`     | Months of salary paid per person laid off                                                                           |
 | `layoffBoardPenalty`  | Board confidence lost per round of layoffs                                                                          |
 | `maxParallelProjects` | Most projects one team can run side by side                                                                         |
+| `skillSpeed`          | Share of a project's planned time saved for each skill step the team has above what the level needs                 |
 
 ### projects
 
 How the size of a team's work grows with sales. Headcount only sets how fast projects go and keeps built levels running.
 
-| Field             | Meaning                                                                                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `salesPerScale`   | Per department: the monthly revenue (in the team's region; the whole company for Product) at which the work doubles. The size factor is revenue ÷ this figure, and never less than 1 |
-| `supportPerLevel` | People each built level needs to keep running, before the size factor (0.5 = one person per two levels in a small market)                                                            |
-| `rollbackMonths`  | Month closes a team can stay smaller than its levels need before it loses its highest level; it then loses another every this many months                                            |
+| Field                  | Meaning                                                                                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `salesPerScale`        | Per department: the monthly revenue (in the team's region; the whole company for Engineering) at which the work doubles. The size factor is revenue ÷ this figure, and never less than 1 |
+| `salesSmoothingMonths` | The revenue used for the size factor moves this slowly toward last month's: each month it closes one part in this many of the gap, so a jump in sales raises the work gradually          |
+| `supportPerLevel`      | People each built level needs to keep running, before the size factor (0.5 = one person per two levels in a small market)                                                                |
+| `consultantMultiple`   | What a consultant costs per month, as a multiple of the salary of the person they stand in for. Consultants are brought in automatically when a team is smaller than its levels need     |
 
 ### skills
 
@@ -102,6 +116,21 @@ Chief officers: one per department, hired from a shortlist of three.
 
 What each trait does is defined in `src/engine/officers.ts` (`TRAITS`), with the size taken from the tier's `strength`.
 
+## ceo.json
+
+What the CEO can learn and then do in person, from the CEO profile. One lesson is studied at a time.
+
+| Field                   | Meaning                                                                |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `cost`, `months`        | Price of the lesson, paid up front from cash, and how long it takes    |
+| `action.name`           | What the lesson opens                                                  |
+| `action.cost`           | Cash each use costs                                                    |
+| `action.cooldownMonths` | Months before the action can be used again                             |
+| `action.awareness`      | Awareness added in every region the company sells in (0.04 = 4 points) |
+| `action.board`          | Board confidence added                                                 |
+| `action.scrutiny`       | Points taken off each of the three scrutiny meters                     |
+| `action.loyalty`        | Loyalty added to every chief officer                                   |
+
 ## actions.json
 
 One entry per action. Tracks have three entries, one per level; `capacity` and `entry` have one, used every time.
@@ -128,6 +157,7 @@ Every region the player sells in has its own factory and its own stock. A region
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `startCapacity`           | Units a month the home factory can make on day one. A newly entered region starts with no factory                                                    |
 | `productionBuffer`        | A factory makes enough to hold this multiple of expected demand (1.1 = 10% spare)                                                                    |
+| `forecastTrendCap`        | A factory plans for last month's demand plus last month's growth; the plan never differs from last month's demand by more than this share            |
 | `upkeepPerUnitOfCapacity` | Monthly upkeep per unit of capacity, whether it is used or not                                                                                       |
 | `localCostFloor`          | How much of a cost is the same everywhere. 0.1 means 10% is fixed and 90% follows the region's wealth (production cost, wages, advertising, offices) |
 | `expansionCostPerUnit`    | Cost of a capacity expansion per unit added                                                                                                          |

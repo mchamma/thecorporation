@@ -1,23 +1,45 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
-import { COMBOS, DEPTS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
-import { factoryWorkers, lineOutput, lineSlots, productivity, shiftBlocker, shiftWages } from '../engine/factory';
-import { creditLimit, loanOffer, regionUnitCost } from '../engine/finance';
+import { COMBOS, DEPTS, FUNDS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
+import { factoryWorkers, lineOutput, lineSlots, regionCapacity, shiftBlocker, shiftWages } from '../engine/factory';
+import {
+    creditLimit,
+    loanOffer,
+    regionUnitCost,
+    termLimit,
+    termRate,
+    termPayment,
+    termLoanBlocker
+} from '../engine/finance';
 import {
     actionPlan,
+    firmBlocker,
+    firmName,
+    firmOffer,
     initiativeBlocker,
     initiativeCost,
     initiativeDuration,
-    NOBODY,
     projectCrew,
     timesCompleted,
+    isCapex,
     isRefit,
     modelSetbacks
 } from '../engine/initiatives';
-import { effectiveAwareness, effectiveReach, marketingCost, presentMarkets } from '../engine/market';
-import { datedPenalty, effectiveAppeal, lifecyclePhase } from '../engine/product';
-import { BAND_NAMES, SCRUTINY_KINDS, scrutinyPressure, localPressure } from '../engine/scrutiny';
+import {
+    awarenessCeiling,
+    countryRunningCost,
+    effectiveAwareness,
+    effectiveReach,
+    marketingCost,
+    presentMarkets,
+    reachPlateau
+} from '../engine/market';
+import { recallRisk } from '../engine/events';
+import { termDebt } from '../engine/debt';
+import { equityBlocker, equityOffer } from '../engine/stock';
+import { datedPenalty, effectiveAppeal, lifecyclePhase, refreshedAge } from '../engine/product';
+import { BAND_NAMES, SCRUTINY_KINDS, fightOdds, lossBill, scrutinyPressure, localPressure } from '../engine/scrutiny';
 import {
     HQ,
     hireBlocker,
@@ -28,32 +50,45 @@ import {
     severance,
     skillName,
     skillOf,
+    skillSaving,
     SKILLS,
     teamFor,
     teamKey,
     teamPayroll,
     teamProjects,
-    lapseIn,
+    crewFor,
+    crewOn,
+    consultantCost,
+    consultants,
     levelCount,
-    nextToLapse,
     supportNeed,
     teamSize,
     TOP_SKILL,
     trainBlocker,
     trainCost,
-    trainingLeft
+    trainingLeft,
+    levelsUnderWay,
+    supportNeedSoon,
+    supportNeedAhead
 } from '../engine/staff';
 import {
     annualInterestRate,
     hasCombo,
+    phoneClass,
     interestBreakdown,
     isRegionalTrack,
     isWealthy,
     lvlAvg,
-    scrutinyBand
+    scrutinyBand,
+    ageingRate,
+    awarenessSpeedMult,
+    loyaltyMult,
+    reachSpeedMult,
+    trackAppeal
 } from '../engine/tracks';
-import type { ActiveInitiative, Dept, InitiativeEffect, PayLevel, PricePosition } from '../engine/types';
+import type { ActiveInitiative, Company, Dept, InitiativeEffect, PayLevel, PricePosition, Seat } from '../engine/types';
 import {
+    seatOf,
     hireOfficerBlocker,
     loyaltyFactors,
     loyaltyMood,
@@ -68,8 +103,10 @@ import { useGameStore } from '../stores/game';
 import FactoryArt from './FactoryArt.vue';
 import MeetingArt from './MeetingArt.vue';
 import OfficerAvatar from './OfficerAvatar.vue';
+import OsArt from './OsArt.vue';
 import PhoneArt from './PhoneArt.vue';
 import ScalesArt from './ScalesArt.vue';
+import TeamArt from './TeamArt.vue';
 import { money, num, pct } from '../utils/format';
 
 /**
@@ -85,8 +122,8 @@ interface Tile {
     badge: string;
     state: TileState;
     progress: number;
-    /** Months until this level is lost because the team is too small to keep it running. */
-    lapse?: number;
+    /** A consulting firm is speeding this one up. */
+    firm?: boolean;
 }
 interface Lane {
     key: string;
@@ -109,6 +146,16 @@ interface Choice {
     on: boolean;
     run: () => void;
 }
+/** An icon in the inspector that switches what it shows: a sub-action or a level. */
+interface Pick {
+    icon: string;
+    badge: string;
+    label: string;
+    state: TileState;
+    progress: number;
+    on: boolean;
+    run: () => void;
+}
 interface Inspector {
     icon: string;
     /** Name of the person shown, for their portrait in place of the icon. */
@@ -120,29 +167,85 @@ interface Inspector {
     price: string;
     status: string;
     /** A running project: how far along it is (0 to 1) and whether it is moving. */
-    progress?: { done: number; stalled: boolean };
+    progress?: { done: number; stalled: boolean; label?: string };
     why: string;
     actions: Action[];
     choices: Choice[];
+    /** The sub-actions of a main action (Phone: design, performance, next generation), to switch between them. */
+    parts?: Pick[];
+    /** A track's levels, to switch the inspector between them. */
+    levels?: Pick[];
+    /** Headings over the sub-action icons, each spanning that many of them. */
+    heads?: { title: string; span: number }[];
+    /** On the phone overview: the one main action under the handset (the next generation). */
+    main?: { label: string; run: () => void };
+    /** Figures shown as a table in full ink: the phones on sale. */
+    rows?: { name: string; value: string; me?: boolean }[];
+    /** A small icon in the pane's top-right corner that opens something on the side (the competitor analysis). */
+    corner?: { icon: string; label: string; run: () => void };
+    /** A way back to the overview from one of its sub-actions. */
+    back?: { label: string; run: () => void };
+    /** Show the software as a home screen: the overview of the Operating system action. */
+    software?: boolean;
+    /** Show the plant: the overview of the Factory action. */
+    plant?: boolean;
+    /** Show the team as people at desks: the overview of the Team action. */
+    team?: boolean;
+    /** Show the phone itself: the overview of the Phone action. */
+    phone?: boolean;
+    /** The team's people by what they are doing, and what each running project has: the capacity plan. */
+    plan?: {
+        have: number;
+        upkeep: number;
+        building: number;
+        free: number;
+        /** Where upkeep is heading as sales grow, if it is more than today. */
+        ahead: number;
+        projects: { name: string; people: string; eta: string; stalled: boolean }[];
+    };
+    /** What a project asks for before it is bought: time, people, skill and upkeep, as tiles. */
+    needs?: Need[];
+}
+/** One requirement of a project. Amber when it will hurt, red when it stops the project. */
+interface Need {
+    icon: string;
+    label: string;
+    value: string;
+    sub?: string;
+    tone: '' | 'warn' | 'bad';
+    /** Small figures under the value: how many are needed, and how many of them you have. */
+    dots?: { total: number; on: number };
+    /** Where the player can do something about it. */
+    run?: () => void;
 }
 
-const props = defineProps<{ dept: Dept }>();
+/** `finance` shows Governance's money side (audit, borrowing, equity) on a screen of its own; the rest is Legal. */
+const props = defineProps<{ dept: Dept; finance?: boolean }>();
 const game = useGameStore();
 const p = computed(() => game.player!);
 const playing = computed(() => game.state?.status === 'playing');
 
 // --- Where: the region this screen acts on ---
 const regions = computed(() =>
-    props.dept === 'product' ? [] : presentMarkets(p.value).map((id) => ({ id, name: COUNTRY_BY_ID[id].name }))
+    props.dept === 'product' || props.finance
+        ? []
+        : presentMarkets(p.value).map((id) => ({ id, name: COUNTRY_BY_ID[id].name }))
 );
 const region = computed(() => {
     if (props.dept === 'product') return HQ;
+    // Finance is run from headquarters.
+    if (props.finance) return p.value.homeId;
     const ids = regions.value.map((t) => t.id);
     if (ids.includes(game.deptRegion)) return game.deptRegion;
     if (game.selectedCountryId && ids.includes(game.selectedCountryId)) return game.selectedCountryId;
     return p.value.homeId;
 });
-/** Region id for the engine; undefined for the company-wide Product team. */
+/** Cases waiting for an answer in each region's Legal office, for the region tabs. */
+function waiting(regionId: string): number {
+    if (props.dept !== 'governance' || props.finance) return 0;
+    return (p.value.claims ?? []).filter((c) => (c.countryId ?? p.value.homeId) === regionId).length;
+}
+/** Region id for the engine; undefined for the company-wide Engineering team. */
 const where = computed(() => (region.value === HQ ? undefined : region.value));
 const here = computed(() => where.value ?? p.value.homeId);
 const regionName = computed(() => (where.value ? COUNTRY_BY_ID[where.value].name : 'Company-wide'));
@@ -155,11 +258,13 @@ const notEntered = computed(() => {
     if (props.dept === 'product' || !id || p.value.markets[id]?.present) return '';
     return COUNTRY_BY_ID[id]?.name ?? '';
 });
-/** Product is run from headquarters, so its tab is only offered while the home region is in view. */
+/** Engineering is run from headquarters, so its tab is only offered while the home region is in view. */
 const deptDef = computed(() => DEPTS.find((d) => d.id === props.dept)!);
 /** The department's chief officer, if the seat is filled. */
-const role = computed(() => ROLES[props.dept]);
-const chief = computed(() => officerOf(p.value, props.dept));
+/** Whose seat this screen shows: the department's chief; in Governance, the CLO on Legal and the CFO on Finance. */
+const seat = computed<Seat>(() => (props.dept === 'governance' && !props.finance ? 'legal' : props.dept));
+const role = computed(() => ROLES[seat.value]);
+const chief = computed(() => officerOf(p.value, seat.value));
 
 // --- The board ---
 const cmd = game.command;
@@ -171,13 +276,96 @@ const POSITIONS: { id: PricePosition; name: string; sub: string; note: string }[
 ];
 
 function trackGroup(id: string, group?: string): string {
-    if (props.dept === 'operations') return SUPPLY_CHAIN.includes(id) ? 'Supply chain' : 'Manufacturing';
+    // Automation works on the lines, so it sits with the factory; what is left of manufacturing is the phone's cost.
+    if (props.dept === 'operations')
+        return id === 'automation' ? 'Factory' : SUPPLY_CHAIN.includes(id) ? 'Supply chain' : 'Product cost';
     if (props.dept === 'governance') return 'Oversight';
-    if (props.dept === 'product') return 'Phone';
     return group ?? '';
 }
 
+const levelIcon = (defId: InitiativeEffect, index: number) =>
+    (LEVEL_ICONS[defId] ?? [])[index] ?? TRACK_ICONS[defId] ?? '•';
+
+/** Where a track stands in this screen's region: levels owned, the one under way and the state of each. */
+function trackLevels(defId: InitiativeEffect) {
+    const w = where.value;
+    const def = INITIATIVE_BY_ID[defId];
+    const owned = timesCompleted(p.value, defId, w);
+    const running = p.value.active.find(
+        (x) => x.defId === defId && x.countryId === (isRegionalTrack(def) ? w : undefined)
+    );
+    // A track with no last level (phone generations) keeps going: it offers the last one, this one and the next.
+    const endless = def.maxTimes === undefined;
+    const count = def.levels?.length ?? 0;
+    const current = endless ? owned : Math.min(owned, count - 1);
+    const indices: number[] = [];
+    for (let i = endless ? Math.max(0, owned - 1) : 0; i <= (endless ? owned + 1 : count - 1); i++) indices.push(i);
+    const stateOf = (i: number): TileState => {
+        if (i < owned) return 'owned';
+        if (i > owned) return 'upcoming';
+        if (running) return 'building';
+        return initiativeBlocker(p.value, defId, w) ? 'blocked' : 'ready';
+    };
+    return { owned, running, endless, count, current, indices, stateOf };
+}
+
+/**
+ * Engineering has two main actions, each with sub-actions chosen in the inspector: everything about
+ * the phone itself, and the software platform the company keeps across generations.
+ */
+type PartKey = InitiativeEffect | 'rivals';
+const MAINS: {
+    key: string;
+    name: string;
+    icon: string;
+    /** `next` marks a sub-action that is about the phone after this one, shown apart from the rest. */
+    parts: { key: PartKey; label: string; next?: boolean }[];
+}[] = [
+    {
+        key: 'phone',
+        name: 'Phone',
+        icon: '📱',
+        parts: [
+            { key: 'design', label: 'Design' },
+            { key: 'performance', label: 'Performance' },
+            { key: 'nextgen', label: 'Next gen', next: true },
+            { key: 'rivals', label: 'Rivals', next: true }
+        ]
+    },
+    {
+        key: 'os',
+        name: 'Operating system',
+        icon: '💿',
+        parts: [
+            { key: 'os', label: 'System' },
+            { key: 'ecosystem', label: 'Ecosystem' }
+        ]
+    }
+];
+/** Where a sub-action stands: its state and a short word for its tab. */
+function partStatus(key: PartKey): { icon: string; state: TileState; badge: string; progress: number } {
+    if (key === 'rivals') return { icon: '📊', state: 'info', badge: '', progress: 0 };
+    const t = trackLevels(key);
+    return {
+        icon: levelIcon(key, t.current),
+        state: t.stateOf(t.current),
+        badge: t.endless ? `G${t.owned + 2}` : `${t.owned}/${t.count}`,
+        progress: t.running ? 1 - t.running.work / t.running.total : 0
+    };
+}
+
+const FINANCE_LANES = ['budgets', 'audit', 'treasury', 'termloan', 'equity'];
 const lanes = computed<Lane[]>(() => {
+    // Until the chief is hired the department has nothing to offer: only the seat shows. Legal's
+    // docket stays, because a case still has to be answered.
+    if (!chief.value) return allLanes.value.filter((l) => l.key === 'officer' || l.key === 'docket');
+    if (props.dept === 'governance')
+        return allLanes.value.filter((l) =>
+            props.finance ? l.key === 'officer' || FINANCE_LANES.includes(l.key) : !FINANCE_LANES.includes(l.key)
+        );
+    return allLanes.value;
+});
+const allLanes = computed<Lane[]>(() => {
     const w = where.value;
     const out: Lane[] = [];
     const single = (key: string, name: string, group: string, icon: string, badge: string, state: TileState = 'info') =>
@@ -187,83 +375,136 @@ const lanes = computed<Lane[]>(() => {
     // The chief comes first: without one the department cannot start anything.
     single('officer', role.value.title, 'Leadership', '👔', chief.value ? '' : '!', chief.value ? 'owned' : 'ready');
 
+    // Legal's docket for this region: cases waiting for an answer, then cases in court. A regulator's
+    // case belongs to the region that brought it; lawsuits and audit disputes are handled at home.
+    if (props.dept === 'governance') {
+        const mine = (c: { countryId?: string }) => (c.countryId ?? p.value.homeId) === here.value;
+        const kindIcon = (k: string) => SCRUTINY_KINDS.find((x) => x.id === k)!.icon;
+        const tiles: Tile[] = [
+            ...(p.value.claims ?? []).filter(mine).map((c): Tile => ({
+                key: `claim:${c.uid}`,
+                icon: kindIcon(c.kind),
+                badge: `${c.left}`,
+                state: 'ready',
+                progress: 0
+            })),
+            ...p.value.cases.filter(mine).map((c): Tile => ({
+                key: `case:${p.value.cases.indexOf(c)}`,
+                icon: '🏛️',
+                badge: `${c.left}`,
+                state: 'building',
+                progress: 1 - c.left / c.total
+            }))
+        ];
+        if (tiles.length) out.push({ key: 'docket', name: 'Cases', group: 'Docket', tiles });
+    }
+
     if (props.dept === 'operations' && w) {
+        // One icon for the plant: its factories, lines and shifts are chosen in the inspector.
         const m = p.value.markets[w];
-        for (const defId of ['factory', 'line'] as const) {
-            const a = building(defId);
+        const a = building('factory') ?? building('line');
+        const open = (['factory', 'line'] as const).some((id) => !initiativeBlocker(p.value, id, w));
+        out.push({
+            key: 'plant',
+            name: 'Factory',
+            group: 'Factory',
+            tiles: [
+                {
+                    key: 'plant',
+                    icon: TRACK_ICONS.factory ?? '🏭',
+                    badge: `${m.factories}`,
+                    state: a ? 'building' : open ? 'ready' : 'blocked',
+                    progress: a ? 1 - a.work / a.total : 0,
+                    firm: !!a?.firm
+                }
+            ]
+        });
+    }
+
+    // One icon per track: it shows the level you are on, and its levels are chosen in the inspector.
+    const trackLane = (id: InitiativeEffect, group: string) => {
+        const t = trackLevels(id);
+        out.push({
+            key: id,
+            name: INITIATIVE_BY_ID[id].name,
+            group,
+            tiles: [
+                {
+                    key: id,
+                    icon: levelIcon(id, t.current),
+                    badge: t.endless ? `G${t.owned + 2}` : `${t.owned}/${t.count}`,
+                    state: t.stateOf(t.current),
+                    progress: t.running ? 1 - t.running.work / t.running.total : 0,
+                    firm: !!t.running?.firm
+                }
+            ]
+        });
+    };
+
+    // Engineering reads as three things: the phone on sale now (with what was built for it), the
+    // phone that replaces it, and the platform the company keeps.
+    if (props.dept === 'product')
+        for (const main of MAINS) {
+            const tracks = main.parts
+                .filter((x) => x.key !== 'rivals')
+                .map((x) => trackLevels(x.key as InitiativeEffect));
+            const states = tracks.map((t) => t.stateOf(t.current));
+            const running = tracks.find((t) => t.running)?.running;
+            const own = tracks[0];
             out.push({
-                key: defId,
-                name: defId === 'factory' ? 'Factories' : 'Lines',
-                group: 'Factory',
+                key: main.key,
+                name: main.name,
+                group: 'Product',
                 tiles: [
                     {
-                        key: defId,
-                        icon: TRACK_ICONS[defId] ?? '•',
-                        badge: `${defId === 'factory' ? m.factories : m.lines}`,
-                        state: a ? 'building' : initiativeBlocker(p.value, defId, w) ? 'blocked' : 'ready',
-                        progress: a ? 1 - a.work / a.total : 0
+                        key: main.key,
+                        icon: main.icon,
+                        badge: main.key === 'phone' ? `G${p.value.product.generation}` : `${own.owned}/${own.count}`,
+                        state: running
+                            ? 'building'
+                            : states.includes('ready')
+                              ? 'ready'
+                              : states.every((s) => s === 'owned')
+                                ? 'owned'
+                                : 'blocked',
+                        progress: running ? 1 - running.work / running.total : 0,
+                        firm: tracks.some((t) => t.running?.firm)
                     }
                 ]
             });
         }
-        single('shifts', 'Shifts', 'Factory', '👷', `${m.shifts}`, m.lines ? 'ready' : 'blocked');
-    }
 
     for (const def of TRACKS) {
-        if (def.dept !== props.dept) continue;
+        if (def.dept !== props.dept || props.dept === 'product') continue;
         // Legal and Audit are bought once, from the home region's screen.
-        if (props.dept !== 'product' && !isRegionalTrack(def) && !atHome.value) continue;
+        if (!isRegionalTrack(def) && !atHome.value) continue;
         if (def.id === 'emerging_ops' && w && isWealthy(COUNTRY_BY_ID[w])) continue;
-        const owned = timesCompleted(p.value, def.id, w);
-        const a = p.value.active.find(
-            (x) => x.defId === def.id && x.countryId === (isRegionalTrack(def) ? w : undefined)
-        );
-        const levels = def.levels ?? [];
-        const icons = LEVEL_ICONS[def.id] ?? [];
-        const tiles: Tile[] = [];
-        // A track starts as one tile; the next level appears once the one before it is under way.
-        // A track with no last level (phone generations) keeps going: it shows the latest three.
-        const endless = def.maxTimes === undefined;
-        const last = endless ? owned + (a ? 1 : 0) : Math.min(levels.length - 1, owned + (a ? 1 : 0));
-        for (let i = endless ? Math.max(0, last - 2) : 0; i <= last; i++) {
-            let state: TileState = 'upcoming';
-            if (i < owned) state = 'owned';
-            else if (i === owned && a) state = 'building';
-            else if (i === owned) state = initiativeBlocker(p.value, def.id, w) ? 'blocked' : 'ready';
-            tiles.push({
-                key: `${def.id}:${i}`,
-                icon: icons[i] ?? TRACK_ICONS[def.id] ?? '•',
-                badge: def.id === 'nextgen' ? `G${i + 2}` : `${i + 1}`,
-                state,
-                progress: state === 'building' ? 1 - a!.work / a!.total : 0
-            });
-        }
-        const going = lapsing.value;
-        if (going && going.def.id === def.id) {
-            const t = tiles.find((x) => x.key === `${def.id}:${going.held - 1}`);
-            if (t) t.lapse = going.months;
-        }
-        out.push({ key: def.id, name: def.name, group: trackGroup(def.id, def.group), tiles });
+        trackLane(def.id, trackGroup(def.id, def.group));
     }
 
     if (props.dept === 'growth') single('price', 'Pricing', 'Company', '🏷️', '');
-    if (props.dept === 'product') single('rivals', 'Rival phones', 'Market', '📊', '');
-    if (props.dept === 'governance' && atHome.value) single('treasury', 'Treasury', 'Company', '🏦', '');
+    if (props.dept === 'governance' && atHome.value) {
+        const owedLong = termDebt(p.value);
+        single('budgets', 'Budgets', 'Budgets', '🧮', '');
+        single('treasury', 'Credit line', 'Short-term financing', '💳', p.value.debt > 0 ? money(p.value.debt) : '');
+        single('termloan', 'Term loans', 'Long-term debt', '🏦', owedLong > 0 ? money(owedLong) : '');
+        single('equity', 'Sell shares', 'Equity', '📈', '');
+    }
 
     const size = teamSize(p.value, team.value);
     const need = supportNeed(p.value, team.value);
-    single('team', 'Headcount', 'Team', '👥', size < need ? `${size}/${need}` : `${size}`);
+    // One icon for the team: its headcount and its skill are chosen in the inspector.
     const skill = skillOf(p.value, team.value);
     const training = trainingLeft(p.value, team.value);
     out.push({
-        key: 'skill',
-        name: 'Skill',
-        group: 'Team',
+        key: 'team',
+        name: 'Team',
+        group: 'Human resources',
         tiles: [
             {
-                key: 'skill',
-                icon: '🎓',
-                badge: '★'.repeat(skill + 1),
+                key: 'team',
+                icon: '👥',
+                badge: size < need ? `${size}/${need}` : `${size}`,
                 state: training ? 'building' : 'info',
                 progress: training
                     ? 1 - training / Math.max(1, SKILLS[Math.min(TOP_SKILL, skill + 1)].trainingMonths)
@@ -272,10 +513,6 @@ const lanes = computed<Lane[]>(() => {
         ]
     });
 
-    for (const c of COMBOS.filter((x) => x.dept === props.dept)) {
-        const on = hasCombo(p.value, c.id, w);
-        single(`combo:${c.id}`, c.name, 'Bonus', on ? '⭐' : '☆', '', on ? 'owned' : 'upcoming');
-    }
     return out;
 });
 
@@ -286,29 +523,84 @@ const groups = computed(() => {
     return order.map((title) => ({ title, lanes: lanes.value.filter((l) => l.group === title) }));
 });
 
-/** The level this screen's team is about to lose for want of people, if it is short. */
-const lapsing = computed(() => {
-    const top = nextToLapse(p.value, team.value);
-    if (!top || teamSize(p.value, team.value) >= supportNeed(p.value, team.value)) return null;
-    return { ...top, months: lapseIn(p.value, team.value) };
-});
+/** Consultants covering for this screen's team, if it is too small for what it has built. */
+const cover = computed(() => consultants(p.value, team.value));
 const selected = ref('');
 /** Why the last tap could not be carried out, shown in the inspector. */
 const note = ref('');
 /** The factory or line the player has asked to build and is now choosing how to pay for. */
 const paying = ref<'' | 'factory' | 'line'>('');
 watch(
-    () => [props.dept, region.value],
+    () => [props.dept, region.value, props.finance],
     () => {
         // An empty chief's seat is the first thing to deal with, so the shortlist opens by itself.
-        selected.value = chief.value ? '' : 'officer';
+        selected.value = chief.value ? game.focus : 'officer';
+        if (!chief.value && game.focus) pick(game.focus);
+        // The next-gen screen opens on the generation you can build next.
+        if (props.finance && chief.value && !game.focus) selected.value = 'treasury';
         note.value = '';
         paying.value = '';
     },
     { immediate: true }
 );
+// Sent here for one tile (from the warnings or the list of running actions) while the screen is already open.
+watch(
+    () => game.focus,
+    (tile) => {
+        if (tile) selected.value = tile;
+    }
+);
+/** The level of a track the player chose to look at; -1 shows the one they are on. */
+const level_ = ref(-1);
+/** The sub-action of a main action the player chose to look at; empty shows the one under way, or the first. */
+const part_ = ref('');
+/**
+ * Everything this department has running, in any region, for the strip in the title bar: what it is,
+ * where, and how long is left. Tapping one opens it, switching region if it is somewhere else.
+ */
+const projects = computed(() =>
+    p.value.active
+        .filter((a) => {
+            const def = INITIATIVE_BY_ID[a.defId];
+            return def.dept === props.dept && seatOf(def.dept, def.id) === seat.value;
+        })
+        .map((a) => {
+            const def = INITIATIVE_BY_ID[a.defId];
+            const eta = projectEta(p.value, a);
+            const main = MAINS.find((m) => m.parts.some((x) => x.key === a.defId));
+            const plant = a.defId === 'factory' || a.defId === 'line';
+            const place = a.countryId && regions.value.length > 1 ? `${COUNTRY_BY_ID[a.countryId].code} · ` : '';
+            return {
+                uid: a.uid,
+                icon: TRACK_ICONS[a.defId] ?? '•',
+                name: def.name,
+                sub: place + (Number.isFinite(eta) ? `${eta} mo` : 'stalled'),
+                done: 1 - a.work / a.total,
+                stalled: !Number.isFinite(eta),
+                // Entering a market is run from the map, not from this screen.
+                fixed: a.defId === 'entry',
+                run: () => {
+                    if (a.countryId && regions.value.some((r) => r.id === a.countryId)) game.deptRegion = a.countryId;
+                    // After the region has changed, which resets what is open.
+                    void nextTick(() => {
+                        pick(main ? main.key : plant ? 'plant' : a.defId);
+                        if (main || plant) part_.value = a.defId;
+                    });
+                }
+            };
+        })
+);
+/** A status bar opens its icon; the team bar goes straight to headcount, which is what it measures. */
+function openMeter(key: string) {
+    pick(key);
+    if (key === 'team' && selected.value === 'team') part_.value = 'headcount';
+}
 function pick(key: string) {
-    selected.value = key;
+    level_.value = -1;
+    part_.value = '';
+    // A meter or a warning can point at an icon that is hidden while the seat is empty.
+    const shown = lanes.value.some((l) => l.tiles.some((t) => t.key === key));
+    selected.value = shown || chief.value ? key : 'officer';
     note.value = '';
     paying.value = '';
 }
@@ -330,12 +622,33 @@ const blank = (icon: string, title: string): Inspector => ({
 function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
     const w = where.value;
     const def = INITIATIVE_BY_ID[defId];
-    const lane = lanes.value.find((l) => l.key === defId);
-    const tile = lane?.tiles.find((t) => t.key === `${defId}:${index}`);
+    const t = trackLevels(defId);
+    const tile = { icon: levelIcon(defId, index), state: t.stateOf(index) };
     const level = def.levels![Math.min(index, def.levels!.length - 1)];
     const out = blank(tile?.icon ?? '•', defId === 'nextgen' ? def.name : `${def.name} · Level ${index + 1}`);
     out.name = defId === 'nextgen' ? `Generation ${index + 2}` : level.name;
     out.text = level.desc ? `${level.desc} ${def.desc}` : def.desc;
+    const WORD: Record<TileState, string> = {
+        owned: '✓ Owned',
+        building: 'Under way',
+        ready: 'Next',
+        blocked: 'Next',
+        upcoming: 'Later',
+        info: ''
+    };
+    // A later level only appears once the one before it is finished. With a single level there is
+    // nothing to choose between, so the row is left out (see below).
+    out.levels = t.indices
+        .filter((i) => i <= t.owned)
+        .map((i) => ({
+            icon: levelIcon(defId, i),
+            badge: defId === 'nextgen' ? `G${i + 2}` : `${i + 1}`,
+            label: WORD[t.stateOf(i)],
+            state: t.stateOf(i),
+            progress: t.stateOf(i) === 'building' && t.running ? 1 - t.running.work / t.running.total : 0,
+            on: i === index,
+            run: () => (level_.value = i)
+        }));
     const rate =
         defId === 'online_ads' ? RULES.tracks.onlineUpkeep : defId === 'mass_media' ? RULES.tracks.massUpkeep : 0;
     if (rate && w) out.facts.push(`Running cost ${money(Math.round(rate * COUNTRY_BY_ID[w].marketSize))}/mo`);
@@ -349,9 +662,14 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
         );
     }
     const N = RULES.newModel;
+    const RC = RULES.recall;
+    if (defId === 'design')
+        out.facts.push(`Each level makes a product recall ${pct(RC.cutPerDesignLevel)} less likely`);
+    if (defId === 'nextgen')
+        out.facts.push(`A recall is ${RC.launchMult} times likelier in the ${RC.launchMonths} months after a launch`);
     if ((N.tracks as readonly string[]).includes(defId))
         out.facts.push(`Built for the current phone: drops ${N.levelsLost} level when a new generation launches`);
-    else if (defId === 'ecosystem') out.facts.push('Carries over to every new generation');
+    else if (defId === 'ecosystem' || defId === 'os') out.facts.push('Carries over to every new generation');
     else if (defId === 'nextgen') {
         const back = modelSetbacks(p.value);
         if (back.length)
@@ -359,29 +677,36 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
                 `At launch ${back.map((b) => `${b.def.name} falls to level ${b.to}`).join(' and ')}; re-fitting costs ${Math.round(N.refitCost * 100)}% of the usual price`
             );
     }
-    if (!tile) return out;
     if (tile.state === 'owned') out.status = '✓ Owned';
     else if (tile.state === 'building') {
         const a = p.value.active.find(
             (x) => x.defId === defId && x.countryId === (isRegionalTrack(def) ? w : undefined)
         );
         out.status = `In progress · ${a ? etaText(projectEta(p.value, a)) : '?'}`;
-        if (a) out.progress = progressOf(a);
-    } else if (tile.state === 'upcoming') out.status = `Finish level ${index} first`;
+        if (a) {
+            out.progress = progressOf(a);
+            firmAction(out, a);
+        }
+    } else if (tile.state === 'upcoming')
+        out.status = defId === 'nextgen' ? `Launch generation ${index + 1} first` : `Finish level ${index} first`;
     else {
-        const plan = actionPlan(p.value, defId, w);
         out.price = money(initiativeCost(p.value, defId, w));
         if (isRefit(p.value, defId))
             out.facts.unshift(
                 `Re-fit for generation ${p.value.product.generation}: ${Math.round(N.refitCost * 100)}% of the usual cost and time`
             );
-        out.facts.unshift(
-            `${plan.months} mo at full speed · needs ${/^[AEIOU]/.test(skillName(plan.skill)) ? 'an' : 'a'} ${skillName(plan.skill)} team`
-        );
+        out.needs = projectNeeds(out, defId, w);
+        if (defId === 'ecosystem' || defId === 'nextgen') {
+            const now = scrutinyPressure(game.state!, p.value, 'lawsuits');
+            const then = scrutinyPressure(game.state!, withAction(defId), 'lawsuits');
+            if (then !== now)
+                out.facts.push(
+                    `Law firms take notice: the lawsuits meter (Legal) would settle at ${then}, from ${now}`
+                );
+        }
         out.why = initiativeBlocker(p.value, defId, w) ?? '';
         const buy = () => cmd({ type: 'startInitiative', defId, countryId: w });
         out.actions.push({ label: 'Buy', primary: true, disabled: !!out.why || !playing.value, run: buy });
-        if (!out.why || out.why.startsWith(NOBODY)) paceNote(out, defId, w, plan.months);
         offerLoan(out, initiativeCost(p.value, defId, w), 'buy', buy);
     }
     return out;
@@ -409,6 +734,71 @@ function offerLoan(out: Inspector, cost: number, verb: string, purchase: () => u
     });
 }
 
+/** The plant as a main action: a picture of it, with factories, lines and shifts as the things to work on. */
+function inspectPlant(): Inspector {
+    const w = here.value;
+    const m = p.value.markets[w];
+    const part = part_.value;
+    let out: Inspector;
+    if (part === 'factory' || part === 'line') out = paying.value === part ? inspectPayment(part) : inspectBuild(part);
+    else if (part === 'shifts') out = inspectShifts();
+    else {
+        out = blank(TRACK_ICONS.factory ?? '🏭', 'Operations');
+        out.name = `${regionName.value} factory`;
+        out.facts.push(
+            'A factory holds production lines, each line makes phones, and every extra shift runs the lines for longer. Capacity is lines × shifts.'
+        );
+    }
+    const open = (key: string) => {
+        part_.value = key;
+        level_.value = -1;
+        paying.value = '';
+    };
+    const build = (id: 'factory' | 'line'): Pick => {
+        const a = p.value.active.find((x) => x.defId === id && x.countryId === w);
+        return {
+            icon: TRACK_ICONS[id] ?? '•',
+            badge: id === 'factory' ? `${m.factories}` : `${m.lines}/${lineSlots(p.value, w)}`,
+            label: id === 'factory' ? 'Factories' : 'Lines',
+            state: a ? 'building' : initiativeBlocker(p.value, id, w) ? 'blocked' : 'ready',
+            progress: a ? 1 - a.work / a.total : 0,
+            on: part === id,
+            run: () => open(id)
+        };
+    };
+    // The picture stays through every view, so adding a line or a shift shows on it at once.
+    out.plant = !paying.value;
+    if (part) out.back = { label: '‹ Factory', run: () => open('') };
+    else {
+        // Lines and shifts are what you tune; another factory is the one big step, so it is the main button.
+        const a = p.value.active.find((x) => x.defId === 'factory' && x.countryId === w);
+        out.main = {
+            label: a
+                ? `Factory under construction · ${Math.round((1 - a.work / a.total) * 100)}%`
+                : m.factories
+                  ? 'Build another factory'
+                  : 'Build a factory',
+            run: () => open('factory')
+        };
+    }
+    // Building a factory stands alone: no icons over it.
+    if (part === 'factory') return out;
+    out.parts = [
+        build('line'),
+        {
+            icon: '👷',
+            badge: `${m.shifts}`,
+            label: 'Shifts',
+            state: m.lines ? 'ready' : 'blocked',
+            progress: 0,
+            on: part === 'shifts',
+            run: () => open('shifts')
+        }
+    ];
+    out.heads = [{ title: `Factory · ${m.factories ? `${m.factories} here` : 'none yet'}`, span: 2 }];
+    return out;
+}
+
 function inspectBuild(defId: 'factory' | 'line'): Inspector {
     const w = here.value;
     const m = p.value.markets[w];
@@ -427,6 +817,7 @@ function inspectBuild(defId: 'factory' | 'line'): Inspector {
     if (a) {
         out.status = `Building · ${etaText(projectEta(p.value, a))}`;
         out.progress = progressOf(a);
+        firmAction(out, a);
         return out;
     }
     out.price = money(initiativeCost(p.value, defId, w));
@@ -530,6 +921,43 @@ const progressOf = (a: ActiveInitiative) => ({
 const etaText = (months: number) => (Number.isFinite(months) ? `${months} mo left` : 'stalled: nobody on the team');
 
 /** A hire button for an exact number of people; a refusal is explained under the buttons. */
+/** A running action can be handed to a consulting firm once, to finish sooner for a one-off fee. */
+function firmAction(out: Inspector, a: ActiveInitiative) {
+    const firm = firmName(p.value, a);
+    if (a.firm) {
+        out.facts.push(`🏢 ${firmName(p.value, a)} is on this`);
+        return;
+    }
+    const offer = firmOffer(p.value, a);
+    if (!offer) {
+        // The option is always shown on a running project, so it is clear when a firm cannot help and why.
+        const why = isCapex(a.defId)
+            ? 'A firm cannot speed up construction'
+            : !Number.isFinite(projectEta(p.value, a))
+              ? `${firm} works alongside your team: hire people first`
+              : `Too close to finishing for ${firm} to help`;
+        out.actions.push({ label: `Bring in ${firm}`, sub: why, disabled: true, run: () => {} });
+        return;
+    }
+    const blocker = firmBlocker(p.value, a);
+    const R = RULES.recall;
+    out.facts.push(
+        `${firm} can finish this in ${offer.to} mo instead of ${offer.from}, for a one-off fee from this fund` +
+            (a.defId === 'nextgen'
+                ? `. A rushed launch makes a recall ${R.rushedMult} times likelier for its first ${R.launchMonths} months`
+                : '')
+    );
+    out.actions.push({
+        label: `Bring in ${firm}`,
+        sub: `${offer.from} → ${offer.to} mo · ${money(offer.fee)}`,
+        disabled: !playing.value,
+        run: () => {
+            note.value = blocker ?? '';
+            if (!blocker) cmd({ type: 'hireFirm', uid: a.uid });
+        }
+    });
+}
+
 function hirePeople(out: Inspector, key: string, people: number, label: string, primary = false) {
     const blocker = hireBlocker(p.value, key, 1, people);
     out.actions.push({
@@ -545,22 +973,92 @@ function hirePeople(out: Inspector, key: string, people: number, label: string, 
 }
 
 /**
- * How long a project would really take with the people the team has, and what hiring would buy.
- * A bigger region makes a bigger job, so the full-speed crew grows with sales.
+ * What a project asks of the team that would build it. How long it takes with the people there are
+ * goes on the project's progress bar; the tiles are the crew for full speed, the skill the level needs, and the people it takes to keep
+ * running afterwards. Hiring and training are done from Team, which the tiles open.
  */
-function paceNote(out: Inspector, defId: InitiativeEffect, w: string | undefined, planned: number) {
+function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | undefined): Need[] {
+    const plan = actionPlan(p.value, defId, w);
     const key = teamFor(p.value, defId, w);
-    const full = projectCrew(p.value, defId, w);
     const size = teamSize(p.value, key);
+    const full = projectCrew(p.value, defId, w);
     const sharing = teamProjects(p.value, key).length + 1;
     const months = initiativeDuration(p.value, defId, w);
-    if (months <= planned) return;
-    const split = sharing > 1 ? `, split between ${sharing} projects` : '';
-    out.status = Number.isFinite(months)
-        ? `Full speed needs ${full} people. This team has ${size}${split}: about ${months} mo instead of ${planned}.`
-        : `Full speed needs ${full} people.`;
-    hirePeople(out, key, full * sharing - size, `Hire ${full * sharing - size} for full speed`, size <= 0);
-    if (note.value) out.why = note.value;
+    const planned = +plan.months.toFixed(1);
+    // Months are whole: slower only when it takes more of them than the plan rounds up to.
+    const slow = months > Math.ceil(plan.months - 1e-9);
+    const skill = skillOf(p.value, key);
+    const saved = skillSaving(p.value, key, plan.skill);
+    // The tiles open Team only when this screen's team is the one doing the work.
+    const toTeam = (part: string) =>
+        key === team.value
+            ? () => {
+                  pick('team');
+                  if (selected.value === 'team') part_.value = part;
+              }
+            : undefined;
+    // What the project would get: an equal share of the people not busy keeping things running.
+    const got = crewOn(p.value, key, full, sharing);
+    const busy = Math.min(size, supportNeed(p.value, key));
+    // At most ten figures: a bigger crew is drawn to scale.
+    const shown = Math.min(10, full);
+    // Time is the project's own progress bar, shown empty before it is bought: the same bar that fills once it runs.
+    into.status = !Number.isFinite(months)
+        ? `${size > 0 ? 'Nobody free' : 'No team'} to build it · ${planned} mo at full speed`
+        : slow
+          ? `Takes ${months} mo with this team · ${planned} at full speed`
+          : `Takes ${months} mo`;
+    into.progress = {
+        done: 0,
+        stalled: !Number.isFinite(months) || slow,
+        label: Number.isFinite(months) ? `${months} mo` : '—'
+    };
+    const out: Need[] = [
+        {
+            icon: '👥',
+            label: 'People',
+            value: `${+got.toFixed(1)} of ${full}`,
+            sub:
+                got >= full
+                    ? 'full speed'
+                    : busy > 0
+                      ? `${busy} on upkeep`
+                      : sharing > 1
+                        ? `${sharing} projects share`
+                        : 'for full speed',
+            tone: got <= 0 ? 'bad' : got < full ? 'warn' : '',
+            dots: { total: shown, on: Math.round(Math.min(1, got / full) * shown) },
+            run: toTeam('headcount')
+        },
+        {
+            icon: '🎓',
+            label: 'Skill',
+            value: skillName(plan.skill),
+            sub:
+                skill < plan.skill
+                    ? `team is ${skillName(skill)}`
+                    : saved && !isCapex(defId)
+                      ? `${pct(saved)} sooner`
+                      : '',
+            tone: skill < plan.skill ? 'bad' : '',
+            dots: { total: TOP_SKILL + 1, on: plan.skill + 1 },
+            run: toTeam('skill')
+        }
+    ];
+    // What keeping this level running will ask of the team, on top of what it holds and is building.
+    if (defId !== 'nextgen') {
+        const before = supportNeedSoon(p.value, key);
+        const after = supportNeed(p.value, key, levelsUnderWay(p.value, key) + 1);
+        out.push({
+            icon: '🧰',
+            label: 'Upkeep after',
+            value: `${before} → ${after} ${after === 1 ? 'person' : 'people'}`,
+            sub: after > size ? `${after - size} short` : `${size - after} still free`,
+            tone: after > size ? 'warn' : '',
+            run: toTeam('headcount')
+        });
+    }
+    return out;
 }
 
 function inspectTeam(): Inspector {
@@ -573,7 +1071,7 @@ function inspectTeam(): Inspector {
     const out = blank('👥', `${regionName.value} team`);
     out.name = `${size} ${size === 1 ? 'person' : 'people'}`;
     out.text =
-        "People build this team's projects: the more of them, the sooner a project is done. What the team has built also needs people to keep it running, and more of them as sales here grow.";
+        'What the team has built needs people to keep it running, more of them as sales here grow. Whoever is left over builds: the more of them, the sooner a project is done.';
     out.facts.push(
         levels
             ? `${levels} ${levels === 1 ? 'level' : 'levels'} built: needs ${need} ${need === 1 ? 'person' : 'people'} to keep running`
@@ -581,9 +1079,8 @@ function inspectTeam(): Inspector {
     );
     out.facts.push(running ? `${running} ${running === 1 ? 'project' : 'projects'} running` : 'No projects running');
     out.facts.push(`Payroll ${money(teamPayroll(p.value, key))}/mo`);
-    const top = nextToLapse(p.value, key);
-    if (size < need && top)
-        out.status = `Short by ${need - size}: ${top.def.name} level ${top.held} will be lost in ${lapseIn(p.value, key)} mo`;
+    if (size < need)
+        out.status = `Short by ${need - size}: consultants are covering at ${money(consultantCost(p.value, key))}/mo`;
     out.why = note.value;
     if (size < need) hirePeople(out, key, need - size, `Hire ${need - size} to keep it`, true);
     hirePeople(out, key, step, `Hire ${step}`, size >= need);
@@ -615,10 +1112,10 @@ function inspectOfficer(): Inspector {
     const o = chief.value;
     if (!o) {
         out.name = 'The seat is empty';
-        out.text = `Hire a ${r.title} to open ${r.dept}. Nothing new can be started here, and nobody hired, until you do. Each candidate brings one strength; stronger people cost more.`;
+        out.text = `Hire a ${r.title} to open ${r.dept}. ${seat.value === 'governance' ? 'Audit cannot be started until you do.' : 'Nothing new can be started here, and nobody hired, until you do.'} Each candidate brings one strength; stronger people cost more.`;
         out.why = note.value;
-        (p.value.candidates[props.dept] ?? []).forEach((c, index) => {
-            const blocker = hireOfficerBlocker(p.value, props.dept, index);
+        (p.value.candidates[seat.value] ?? []).forEach((c, index) => {
+            const blocker = hireOfficerBlocker(p.value, seat.value, index);
             out.actions.push({
                 avatar: c.name,
                 label: `${c.name} · ${RULES.officers.tiers[c.tier].name}`,
@@ -626,7 +1123,7 @@ function inspectOfficer(): Inspector {
                 disabled: !playing.value,
                 run: () => {
                     note.value = blocker ?? '';
-                    if (!blocker) cmd({ type: 'hireOfficer', dept: props.dept, index });
+                    if (!blocker) cmd({ type: 'hireOfficer', dept: seat.value, index });
                 }
             });
         });
@@ -637,9 +1134,11 @@ function inspectOfficer(): Inspector {
     out.avatar = o.name;
     out.text = `${RULES.officers.tiers[o.tier].name}. ${TRAITS[o.trait].name}: ${TRAITS[o.trait].effect(o.strength).toLowerCase()}.`;
     if (o.onboarding > 0) out.text += ` Still settling in: this starts in ${o.onboarding} mo.`;
-    out.facts.push(`Salary ${money(salaryAt(p.value, o.rate, o.pay))}/mo, from the ${r.dept} fund`);
+    out.facts.push(
+        `Salary ${money(salaryAt(p.value, o.rate, o.pay))}/mo, from the ${FUNDS.find((x) => x.id === seat.value)!.name} fund`
+    );
     out.facts.push(`Loyalty: ${mood.name} (${Math.round(o.loyalty)} of 100)`);
-    for (const f of loyaltyFactors(game.state!, p.value, props.dept))
+    for (const f of loyaltyFactors(game.state!, p.value, seat.value))
         out.facts.push(`${f.label}: ${signed(f.value)} a month`);
     if (mood.tone === 'warn' || mood.tone === 'bad')
         out.status = `${mood.name}: a rival may make them an offer. Paying above market wins loyalty back.`;
@@ -648,8 +1147,71 @@ function inspectOfficer(): Inspector {
         label: l.name,
         sub: `${money(salaryAt(p.value, o.rate, l.id))}/mo`,
         on: o.pay === l.id,
-        run: () => cmd({ type: 'setOfficerPay', dept: props.dept, pay: l.id })
+        run: () => cmd({ type: 'setOfficerPay', dept: seat.value, pay: l.id })
     }));
+    return out;
+}
+
+/** The team as a main action: a picture of it, with Headcount and Skill as the two things to work on. */
+function inspectTeamMain(): Inspector {
+    const key = team.value;
+    const size = teamSize(p.value, key);
+    const need = supportNeed(p.value, key);
+    const skill = skillOf(p.value, key);
+    const training = trainingLeft(p.value, key);
+    let out: Inspector;
+    if (part_.value === 'headcount') out = inspectTeam();
+    else if (part_.value === 'skill') out = inspectSkill();
+    else {
+        out = blank('👥', role.value.dept);
+        out.name = `${regionName.value} team`;
+        const s = teamSplit(p.value, key);
+        const ahead = supportNeedAhead(p.value, key);
+        out.plan = {
+            ...s,
+            ahead: ahead > s.upkeep ? ahead : 0,
+            projects: teamProjects(p.value, key).map((a) => {
+                const eta = projectEta(p.value, a);
+                return {
+                    name: INITIATIVE_BY_ID[a.defId].name,
+                    people: `${+crewFor(p.value, a).toFixed(1)} of ${a.people}`,
+                    eta: Number.isFinite(eta) ? `${eta} mo` : 'stalled',
+                    stalled: !Number.isFinite(eta)
+                };
+            })
+        };
+        out.facts.push(
+            `People keep what is built running first; whoever is left builds. Skill decides which levels the team can build, and each step above what a level needs builds it ${pct(RULES.staff.skillSpeed)} sooner.`
+        );
+    }
+    const open = (part: string) => {
+        part_.value = part;
+        level_.value = -1;
+    };
+    out.parts = [
+        {
+            icon: '👥',
+            badge: size < need ? `${size}/${need}` : `${size}`,
+            label: 'Headcount',
+            state: 'info',
+            progress: 0,
+            on: part_.value === 'headcount',
+            run: () => open('headcount')
+        },
+        {
+            icon: '🎓',
+            badge: '★'.repeat(skill + 1),
+            label: 'Skill',
+            state: training ? 'building' : 'info',
+            progress: training ? 1 - training / Math.max(1, SKILLS[Math.min(TOP_SKILL, skill + 1)].trainingMonths) : 0,
+            on: part_.value === 'skill',
+            run: () => open('skill')
+        }
+    ];
+    // The picture stays through headcount and skill, so a hire or a training shows on it at once.
+    out.team = true;
+    if (part_.value) out.back = { label: '‹ Team', run: () => open('') };
+    out.heads = [{ title: 'Team', span: 2 }];
     return out;
 }
 
@@ -658,7 +1220,7 @@ function inspectSkill(): Inspector {
     const skill = skillOf(p.value, key);
     const out = blank('🎓', `${regionName.value} team skill`);
     out.name = `${'★'.repeat(skill + 1)} ${skillName(skill)}`;
-    out.text = `Skill decides which levels this team can build: ${SKILLS.map((k, i) => `${k.name} level ${i + 1}`).join(', ')}.`;
+    out.text = `Skill decides which levels this team can build: ${SKILLS.map((k, i) => `${k.name} level ${i + 1}`).join(', ')}. Each step above what a level needs builds it ${pct(RULES.staff.skillSpeed)} sooner.`;
     out.facts.push(`${money(salaryOf(p.value, key))} per person a month`);
     const left = trainingLeft(p.value, key);
     const next = skill < TOP_SKILL ? SKILLS[skill + 1] : null;
@@ -695,12 +1257,35 @@ function inspectPrice(): Inspector {
     return out;
 }
 
+/** Where each month's gross margin goes: every department's share and what its fund holds now. */
+function inspectBudgets(): Inspector {
+    const out = blank('🧮', 'Budgets');
+    const kept = 1 - FUNDS.reduce((sum, f) => sum + p.value.budgetShare[f.id], 0);
+    out.name = `${pct(Math.max(0, kept))} of margin kept as cash`;
+    out.text =
+        'Each month a share of gross margin goes into every department fund, and a department spends only from its own. Change the shares, or move cash into or out of a fund, at any time.';
+    for (const f of FUNDS)
+        out.facts.push(
+            `${f.icon} ${f.name}: ${pct(p.value.budgetShare[f.id])} · ${money(p.value.funds[f.id])} in the fund`
+        );
+    out.actions.push({
+        label: 'Adjust budgets',
+        primary: true,
+        disabled: !playing.value,
+        run: () => {
+            game.budgetBack = 'finance';
+            game.panel = 'budget';
+        }
+    });
+    return out;
+}
+
 function inspectTreasury(): Inspector {
     const limit = creditLimit(p.value);
-    const out = blank('🏦', 'Treasury');
-    out.name = `Debt ${money(p.value.debt)} of ${money(limit)}`;
+    const out = blank('💳', 'Credit line');
+    out.name = `Drawn ${money(p.value.debt)} of ${money(limit)}`;
     const month = game.state!.month;
-    out.text = `Borrow against your credit line at ${pct(annualInterestRate(p.value, month), 1)} a year. The limit grows with revenue; the rate falls with Compliance, Audit and years in business.`;
+    out.text = `Short-term money at ${pct(annualInterestRate(p.value, month), 1)} a year: draw it and pay it back whenever you like. A month that ends with no cash draws on it automatically. The limit grows with revenue; the rate falls with Compliance, Audit and years in business.`;
     out.facts.push(`Rate: ${interestBreakdown(p.value, month)}`);
     if (p.value.debt > 0)
         out.facts.push(`Interest ${money(Math.round((p.value.debt * annualInterestRate(p.value, month)) / 12))}/mo`);
@@ -719,31 +1304,211 @@ function inspectTreasury(): Inspector {
     return out;
 }
 
+function inspectTermLoans(): Inspector {
+    const T = RULES.financing.term;
+    const month = game.state!.month;
+    const owed = termDebt(p.value);
+    const limit = termLimit(p.value);
+    const out = blank('🏦', 'Term loans');
+    out.name = `Owed ${money(owed)} of ${money(limit)}`;
+    out.text = `Long-term money at ${pct(termRate(p.value, month), 1)} a year, ${Math.round(T.rateDiscount * 100)} points below the credit line and fixed for the life of the loan. Repaid in equal monthly parts over ${T.years} years. It cannot be paid off early, so the payments are a commitment.`;
+    const loans = p.value.termLoans ?? [];
+    const due = loans.reduce(
+        (sum, l) => sum + Math.min(l.payment, l.principal) + Math.round((l.principal * l.rate) / 12),
+        0
+    );
+    if (loans.length)
+        out.facts.push(
+            `${loans.length} ${loans.length === 1 ? 'loan' : 'loans'} · ${money(due)}/mo in repayments and interest`
+        );
+    for (const l of loans) out.facts.push(`${money(l.principal)} left at ${pct(l.rate, 1)} · ${l.left} mo to go`);
+    out.facts.push(`Cash ${money(p.value.cash)}`);
+    for (const amount of [RULES.loanStep, RULES.loanStep * 5]) {
+        const why = termLoanBlocker(p.value, amount);
+        if (amount > RULES.loanStep && why) continue;
+        out.why = out.why || (why ?? '');
+        out.actions.push({
+            label: `Borrow ${money(amount)} for ${T.years} years`,
+            sub: `${money(termPayment(p.value, month, amount))}/mo to start, falling as it is repaid`,
+            primary: amount === RULES.loanStep,
+            disabled: !!why || !playing.value,
+            run: () => cmd({ type: 'termLoan', amount })
+        });
+    }
+    return out;
+}
+
+function inspectEquity(): Inspector {
+    const E = RULES.financing.equity;
+    const s = game.state!;
+    const out = blank('📈', s.stock.public ? 'Follow-on offering' : 'Private funding round');
+    out.name = `${(s.stock.shares / 1e6).toFixed(1)}M shares at $${s.stock.price.toFixed(2)}`;
+    out.text = `Sell new shares to ${s.stock.public ? 'the market' : 'private investors'} at ${Math.round(E.discount * 100)}% below the current price. The money is yours to keep: no interest and nothing to repay. But every existing share becomes a smaller part of the company, which pulls the share price down, and the board dislikes being diluted.`;
+    out.facts.push(`Company valued at ${money(s.stock.price * s.stock.shares)}`);
+    out.facts.push(`One round every ${E.gapMonths} months`);
+    out.facts.push(`Board confidence −${E.boardPerTenth} for each 10% sold`);
+    out.facts.push('Dividends and the stock-exchange listing are on the dashboard');
+    for (const size of E.sizes) {
+        const why = equityBlocker(s, size);
+        out.why = out.why || (why ?? '');
+        const offer = equityOffer(s, size);
+        out.actions.push({
+            label: `Sell ${Math.round(size * 100)}% more shares for ${money(offer.proceeds)}`,
+            sub: `${(offer.shares / 1e6).toFixed(2)}M shares at $${offer.price.toFixed(2)}`,
+            disabled: !!why || !playing.value,
+            run: () => cmd({ type: 'raiseEquity', size })
+        });
+    }
+    return out;
+}
+
+/** A case on the docket: settle it or send it to court. */
+function inspectClaim(uid: number): Inspector {
+    const c = (p.value.claims ?? []).find((x) => x.uid === uid);
+    if (!c) return blank('⚖️', 'Case closed');
+    const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
+    const S = RULES.scrutiny;
+    const odds = Math.round(fightOdds(p.value, c.kind, c.countryId) * 100);
+    const out = blank(kind.icon, kind.name);
+    out.name = c.title;
+    out.text = c.text;
+    out.facts.push(`Settle: pay ${money(c.amount)} now and it is over`);
+    out.facts.push(
+        `Contest: ${odds}% chance. The ruling comes in ${S.caseMonths} months; winning costs nothing and eases scrutiny by ${S.fightSwing}, losing costs ${money(lossBill(c.amount))} and raises it by ${S.fightSwing}`
+    );
+    out.facts.push(`Each ${kind.track} level held when the ruling comes improves the odds`);
+    out.status = `Answer within ${c.left} mo, or your lawyers settle it`;
+    out.why = note.value;
+    const answer = (settle: boolean) => () => {
+        pick('');
+        cmd({ type: 'answerClaim', uid, settle });
+    };
+    out.actions.push({ label: c.fight, sub: `${odds}% chance`, disabled: !playing.value, run: answer(false) });
+    out.actions.push({
+        label: c.settle,
+        sub: money(c.amount),
+        primary: true,
+        disabled: !playing.value,
+        run: answer(true)
+    });
+    return out;
+}
+
+/** A case in court: nothing to do but wait, and build the track that improves the odds. */
+function inspectCase(index: number): Inspector {
+    const c = p.value.cases[index];
+    if (!c) return blank('🏛️', 'Case closed');
+    const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
+    const odds = Math.round(fightOdds(p.value, c.kind, c.countryId) * 100);
+    const out = blank('🏛️', 'In court');
+    out.name = c.title;
+    out.text = 'You are contesting this case. The ruling is decided at the odds you have when it comes.';
+    out.facts.push(`${odds}% chance of winning as things stand; each ${kind.track} level adds to it`);
+    out.facts.push(`Losing would cost ${money(lossBill(c.amount))}`);
+    out.status = c.left > 0 ? `Ruling in ${c.left} mo` : 'Ruling due';
+    out.progress = { done: 1 - c.left / c.total, stalled: false };
+    return out;
+}
+
 function inspectRivals(): Inspector {
-    const out = blank('📊', 'Phones on the market');
+    const out = blank('📊', 'Competitor analysis');
     const behind = p.value.genBehind;
-    const mine = effectiveAppeal(p.value.product) - datedPenalty(behind);
+    const mine = appealOf(p.value);
     out.name = `Yours: generation ${p.value.product.generation}, appeal ${mine.toFixed(0)}`;
     out.text = `Your phone is ${Math.round(p.value.product.ageMonths)} months old (${lifecyclePhase(p.value.product.ageMonths)}). Appeal fades with age until the next generation.`;
     const N = RULES.newModel;
+    const rate = ageingRate(p.value);
+    if (rate < 1) out.facts.push(`Ageing ${pct(1 - rate)} more slowly than normal right now`);
+    const risk = recallRisk(p.value);
+    out.facts.push(
+        `Recall risk: ${risk.mult === 1 ? 'normal' : `${risk.mult.toFixed(risk.mult < 1 ? 2 : 1).replace(/\.0$/, '')} times normal`}${risk.reasons.length ? ` (${risk.reasons.join('; ')})` : ''}`
+    );
     out.facts.push(
         behind
             ? `${behind} ${behind === 1 ? 'generation' : 'generations'} behind the newest phone on sale: appeal −${datedPenalty(behind)}`
             : `Being behind the newest phone on sale costs ${N.behindAppeal} appeal a generation, up to ${N.behindMax}`
     );
-    for (const r of game.state!.companies) {
-        if (r.isPlayer || r.bankrupt) continue;
-        out.facts.push(
-            `${r.name}: generation ${r.product.generation}, appeal ${(effectiveAppeal(r.product) - datedPenalty(r.genBehind)).toFixed(0)}`
-        );
+    // Every phone on sale, best first, with yours among them.
+    out.rows = game
+        .state!.companies.filter((c) => !c.bankrupt)
+        .map((c) => ({
+            name: c.isPlayer ? 'You' : c.name,
+            gen: c.product.generation,
+            appeal: Math.round(appealOf(c)),
+            me: c.isPlayer
+        }))
+        .sort((x, y) => y.appeal - x.appeal)
+        .map((c) => ({ name: c.name, value: `G${c.gen} · appeal ${c.appeal}`, me: c.me }));
+    return out;
+}
+
+/** The department's badge, shown on the bottom bar: something earned by what has been built, not bought. */
+interface Badge {
+    icon: string;
+    name: string;
+    on: boolean;
+    /** What tapping it opens. */
+    key: string;
+    /** The small line over the name. */
+    label: string;
+}
+const CLASS_ICONS = ['🥉', '🥈', '🥇'];
+function badgeFor(c: Company): Badge | null {
+    if (props.dept === 'product') {
+        const k = phoneClass(c);
+        return {
+            icon: CLASS_ICONS[k],
+            name: RULES.tracks.phoneClass.names[k],
+            on: k > 0,
+            key: 'class',
+            label: 'Phone class'
+        };
     }
+    const combo = props.finance ? undefined : COMBOS.find((x) => x.dept === props.dept);
+    if (!combo) return null;
+    const on = hasCombo(c, combo.id, where.value);
+    return {
+        icon: on ? '⭐' : '☆',
+        name: combo.name,
+        on,
+        key: `combo:${combo.id}`,
+        label: on ? 'Badge' : 'Badge · not yet'
+    };
+}
+const badge = computed(() => (chief.value ? badgeFor(p.value) : null));
+/** The badge as the action in hand would leave it, when that is different. */
+const badgeAfter = computed(() => {
+    if (!badge.value || !inHand.value) return null;
+    const after = badgeFor(withAction(inHand.value));
+    return after && (after.name !== badge.value.name || after.on !== badge.value.on) ? after : null;
+});
+
+/** The phone's class: the three classes, what each needs and what it lets you charge. */
+function inspectClass(): Inspector {
+    const K = RULES.tracks.phoneClass;
+    const now = phoneClass(p.value);
+    const built = timesCompleted(p.value, 'design') + timesCompleted(p.value, 'performance');
+    const out = blank(CLASS_ICONS[now], 'Phone class');
+    out.name = K.names[now];
+    out.text = `The class of the phone you sell, from its Design and Performance levels added together (now ${built}). A better class holds a higher price: buyers accept paying more before they turn away.`;
+    out.rows = K.names.map((name, i) => ({
+        name: `${CLASS_ICONS[i]} ${name}`,
+        value: `${K.needs[i] ? `${K.needs[i]} levels` : 'from the start'} · ${K.tolerance[i] ? `prices +${pct(K.tolerance[i])}` : 'no bonus'}`,
+        me: i === now
+    }));
+    out.facts.push(
+        'A new generation sets Design and Performance back a level each, so the class can drop at launch until they are re-fitted'
+    );
+    if (now < K.names.length - 1)
+        out.status = `${K.needs[now + 1] - built} more ${K.needs[now + 1] - built === 1 ? 'level' : 'levels'} for ${K.names[now + 1]}`;
+    else out.status = '✓ Top class';
     return out;
 }
 
 function inspectCombo(id: string): Inspector {
     const c = COMBOS.find((x) => x.id === id)!;
     const on = hasCombo(p.value, c.id, where.value);
-    const out = blank(on ? '⭐' : '☆', 'Bonus');
+    const out = blank(on ? '⭐' : '☆', 'Badge');
     out.name = c.name;
     out.text = c.desc;
     out.status = on ? '✓ Active' : `Needs ${c.needs.map(([t, l]) => `${INITIATIVE_BY_ID[t].name} ${l}`).join(' + ')}`;
@@ -752,18 +1517,76 @@ function inspectCombo(id: string): Inspector {
 
 const inspector = computed<Inspector | null>(() => {
     const key = selected.value;
+    if (key === 'class') return inspectClass();
+    if (key.startsWith('combo:')) return inspectCombo(key.slice(6));
     if (!key || !lanes.value.some((l) => l.tiles.some((t) => t.key === key))) return null;
-    if (key === 'factory' || key === 'line') return paying.value === key ? inspectPayment(key) : inspectBuild(key);
-    if (key === 'shifts') return inspectShifts();
+    if (key === 'plant') return inspectPlant();
     if (key === 'officer') return inspectOfficer();
-    if (key === 'team') return inspectTeam();
-    if (key === 'skill') return inspectSkill();
+    if (key === 'team') return inspectTeamMain();
     if (key === 'price') return inspectPrice();
+    if (key === 'budgets') return inspectBudgets();
     if (key === 'treasury') return inspectTreasury();
+    if (key === 'termloan') return inspectTermLoans();
+    if (key === 'equity') return inspectEquity();
     if (key === 'rivals') return inspectRivals();
     if (key.startsWith('combo:')) return inspectCombo(key.slice(6));
-    const [id, index] = key.split(':');
-    return inspectTrack(id as InitiativeEffect, Number(index));
+    if (key.startsWith('claim:')) return inspectClaim(Number(key.slice(6)));
+    if (key.startsWith('case:')) return inspectCase(Number(key.slice(5)));
+    const track = (id: InitiativeEffect) => {
+        const t = trackLevels(id);
+        return inspectTrack(id, t.indices.includes(level_.value) ? level_.value : t.current);
+    };
+    const main = MAINS.find((m) => m.key === key);
+    if (!main) return track(key as InitiativeEffect);
+    // A main action opens on an overview (the phone itself); its sub-actions are the icons under it.
+    const part = main.parts.find((x) => x.key === part_.value);
+    let out: Inspector;
+    if (!part) {
+        out = blank(main.icon, 'Engineering');
+        out.name = main.name;
+        if (main.key === 'phone') {
+            out.phone = true;
+            // Under the cards, so the next generation stays in view without scrolling.
+            out.facts.push(
+                `Design and Performance are built for generation ${p.value.product.generation}. When the next generation launches, each drops ${RULES.newModel.levelsLost} level and has to be re-fitted, at ${Math.round(RULES.newModel.refitCost * 100)}% of the usual price.`
+            );
+        } else {
+            out.software = true;
+            out.facts.push(
+                'The software every one of your phones runs, and the apps built for it. The company keeps both across generations.'
+            );
+        }
+    } else out = part.key === 'rivals' ? inspectRivals() : track(part.key);
+    const open = (key: string) => {
+        part_.value = key;
+        level_.value = -1;
+    };
+    // Icons are for what is built into this phone. What replaces it is the one main button under the
+    // handset, and the competition is an icon in the corner; both load their details only when tapped.
+    const icons = main.parts.filter((x) => !x.next);
+    if (icons.length < main.parts.length) {
+        out.heads = [{ title: `This phone · G${p.value.product.generation}`, span: icons.length }];
+        if (part) out.back = { label: '‹ Phone', run: () => open('') };
+        else {
+            const t = trackLevels('nextgen');
+            const done = t.running ? ` · ${Math.round((1 - t.running.work / t.running.total) * 100)}%` : '';
+            out.main = { label: `Next generation · G${t.owned + 2}${done}`, run: () => open('nextgen') };
+        }
+        if (part?.next) {
+            // The next generation and the analysis stand alone: no icons over them.
+            out.heads = undefined;
+            out.levels = undefined;
+            return out;
+        }
+        out.corner = { icon: '📊', label: 'Competitor analysis', run: () => open('rivals') };
+    }
+    out.parts = icons.map((x) => ({
+        label: x.label,
+        ...partStatus(x.key),
+        on: x === part,
+        run: () => open(x.key)
+    }));
+    return out;
 });
 
 // --- The status bar: the budget and the three things this department moves ---
@@ -771,7 +1594,13 @@ interface Meter {
     label: string;
     value: string;
     fill: number;
+    /** What the action in hand would make of it: shown muted, after an arrow. */
+    after?: { value: string; fill: number };
+    /** What projects already running will make of it: shown striped, as on its way. */
+    going?: { value: string; fill: number };
     tone: '' | 'warn' | 'bad';
+    /** A result, not a lever: shown as a status with this mark and no bar. */
+    stat?: string;
     /** Tile the meter opens when tapped. */
     opens?: string;
 }
@@ -779,44 +1608,288 @@ interface Meter {
 const teamMeter = computed<Meter>(() => {
     const have = teamSize(p.value, team.value);
     const need = supportNeed(p.value, team.value);
-    const going = lapsing.value;
+    const going = cover.value;
+    // Levels being built count from the day they are bought, so going over shows at once.
+    const soon = supportNeedSoon(p.value, team.value);
+    // Sales have grown faster than the team: the number needed is still climbing toward this.
+    const ahead = supportNeedAhead(p.value, team.value, levelsUnderWay(p.value, team.value));
+    if (!going && ahead > soon && have < ahead)
+        return {
+            label: 'Team capacity · sales growing',
+            value: `${have} of ${soon} · ${ahead} soon`,
+            fill: have ? Math.min(1, ahead / have) : 1,
+            tone: have < soon ? 'bad' : 'warn',
+            opens: 'team'
+        };
+    if (going)
+        return {
+            label: 'Team short',
+            value: `${have} of ${need} · ${money(consultantCost(p.value, team.value))}/mo`,
+            fill: 1,
+            tone: 'bad',
+            opens: 'team'
+        };
+    // Upkeep comes first; whoever is left builds; the rest are free for something new.
+    const s = teamSplit(p.value, team.value);
     return {
-        label: going ? 'Team short' : 'Team capacity',
-        value: going
-            ? `${have} of ${need} · lost in ${going.months} mo`
-            : need
-              ? `${have} of ${need} needed`
-              : `${have} ${have === 1 ? 'person' : 'people'}`,
-        fill: need ? Math.min(1, have / need) : have ? 1 : 0,
-        tone: going ? 'bad' : need && have === need ? 'warn' : '',
+        label: 'Team capacity',
+        value: have ? `${have} ${have === 1 ? 'person' : 'people'} · ${s.free} free` : '0 people',
+        fill: have ? Math.min(1, (s.upkeep + s.building) / have) : 0,
+        tone: have && s.free === 0 ? 'warn' : '',
         opens: 'team'
     };
 });
-const meters = computed<Meter[]>(() => [teamMeter.value, ...deptMeters.value]);
+/**
+ * A team's people by what they are doing: keeping what is built running, building, or free. With
+ * `extra`, as it would be with one more project of that full-speed crew started.
+ */
+function teamSplit(c: Company, key: string, extra = 0) {
+    const have = teamSize(c, key);
+    const upkeep = Math.min(have, supportNeed(c, key));
+    const running = teamProjects(c, key);
+    const n = running.length + (extra ? 1 : 0);
+    const crews = running.reduce((sum, a) => sum + (extra ? crewOn(c, key, a.people, n) : crewFor(c, a)), 0);
+    const building = Math.min(have - upkeep, Math.round((crews + (extra ? crewOn(c, key, extra, n) : 0)) * 10) / 10);
+    return { have, upkeep, building, free: Math.round((have - upkeep - building) * 10) / 10 };
+}
+/** A phone's appeal in the player's home market: the phone itself, less being dated, plus Design and Performance. */
+function appealOf(c: Company): number {
+    return effectiveAppeal(c.product) - datedPenalty(c.genBehind) + trackAppeal(c, COUNTRY_BY_ID[p.value.homeId]);
+}
+
+/** The action in the inspector, if it is one that could be bought now: the next level of a track, a line or a factory. */
+type InHand = InitiativeEffect | 'shift';
+const inHand = computed<InHand | null>(() => {
+    const key = selected.value;
+    if (!chief.value || !key || paying.value) return null;
+    if (key === 'plant') {
+        const part = part_.value;
+        // Shifts are a setting, not a project: the preview is the next shift up.
+        if (part === 'shifts') {
+            const m = p.value.markets[here.value];
+            return m.lines && m.shifts < RULES.supply.shifts.max ? 'shift' : null;
+        }
+        if (part !== 'factory' && part !== 'line') return null;
+        if (part === 'line' && p.value.markets[here.value].lines >= lineSlots(p.value, here.value)) return null;
+        return p.value.active.some((a) => a.defId === part && a.countryId === where.value) ? null : part;
+    }
+    if (key === 'factory' || key === 'line')
+        return p.value.active.some((a) => a.defId === key && a.countryId === where.value) ? null : key;
+    const id = MAINS.some((m) => m.key === key) ? part_.value : key;
+    const def = INITIATIVE_BY_ID[id as InitiativeEffect];
+    if (!def?.levels) return null;
+    const t = trackLevels(def.id);
+    const viewing = t.indices.includes(level_.value) ? level_.value : t.current;
+    return !t.running && viewing === t.owned && (t.endless || t.owned < t.count) ? def.id : null;
+});
+
+/** The company as it would be with the action in hand finished. */
+function withAction(id: InHand, base: Company = p.value): Company {
+    const q = structuredClone(toRaw(base));
+    const w = here.value;
+    const N = RULES.newModel;
+    if (id === 'shift') q.markets[w].shifts += 1;
+    else if (id === 'line') q.markets[w].lines += 1;
+    else if (id === 'factory') {
+        q.markets[w].factories += 1;
+        q.markets[w].lines += RULES.supply.factory.includedLines;
+    } else if (id === 'nextgen') {
+        // The new phone's appeal is partly luck: this is the middle of the range.
+        q.product = {
+            generation: q.product.generation + 1,
+            baseAppeal: Math.min(97, q.product.baseAppeal + 10),
+            ageMonths: 0
+        };
+        q.genBehind = Math.max(0, q.genBehind - 1);
+        q.completed.nextgen = (q.completed.nextgen ?? 0) + 1;
+        for (const track of N.tracks) q.completed[track] = Math.max(0, (q.completed[track] ?? 0) - N.levelsLost);
+    } else {
+        if (id === 'design') q.product.ageMonths = refreshedAge(q.product.ageMonths);
+        const k = isRegionalTrack(INITIATIVE_BY_ID[id]) ? `${id}@${where.value}` : id;
+        q.completed[k] = (q.completed[k] ?? 0) + 1;
+    }
+    return q;
+}
+
+/** What it costs each month to be in this region: the office and sales network, and the factory's wages. */
+function runningCost(c: Company): number {
+    return countryRunningCost(here.value, c) + shiftWages(c, here.value);
+}
+
+type Effects = Record<string, { value: string; fill: number }>;
+/**
+ * What turning one company into another would do to each status bar, by the bar's label. Only bars
+ * that would move. `ids` are the actions that make the difference; `id` is the one in hand, if any.
+ */
+function changes(from: Company, q: Company, ids: InHand[], id: InHand | null): Effects {
+    const out: Effects = {};
+    const w = here.value;
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
+    const set = (label: string, before: number, after: number, text: string, fill: number) => {
+        if (Math.abs(after - before) > 1e-6) out[label] = { value: text, fill: clamp(fill) };
+    };
+    // The people a new project would take from the free ones.
+    if (id && id !== 'shift' && id !== 'line' && id !== 'factory' && teamFor(p.value, id, where.value) === team.value) {
+        const now = teamSplit(p.value, team.value);
+        const then = teamSplit(p.value, team.value, projectCrew(p.value, id, where.value));
+        if (then.free !== now.free)
+            out[teamMeter.value.label] = {
+                value: `${then.free} free`,
+                fill: now.have ? Math.min(1, (then.upkeep + then.building) / now.have) : 1
+            };
+    }
+    if (props.dept === 'growth') {
+        // Advertising and channels raise how far awareness and reach can climb, and how fast, not where they stand today.
+        const m = p.value.markets[w];
+        const both = (label: string, now: number, top0: number, top1: number, speed0: number, speed1: number) => {
+            const parts: string[] = [];
+            if (top1 !== top0) parts.push(`up to ${pct(top1)}`);
+            if (speed1 !== speed0) parts.push(`${pct(speed1)} speed`);
+            if (parts.length) out[label] = { value: parts.join(' · '), fill: clamp(top1 !== top0 ? top1 : now) };
+        };
+        both(
+            'Awareness',
+            m.awareness,
+            awarenessCeiling(from, w),
+            awarenessCeiling(q, w),
+            awarenessSpeedMult(from, w),
+            awarenessSpeedMult(q, w)
+        );
+        both(
+            'Reach',
+            m.reach,
+            reachPlateau(from, w),
+            reachPlateau(q, w),
+            reachSpeedMult(from, w),
+            reachSpeedMult(q, w)
+        );
+    } else if (props.dept === 'governance' && !props.finance) {
+        // A scrutiny meter drifts toward its pressure: show where it would settle.
+        for (const k of SCRUTINY_KINDS) {
+            const then = scrutinyPressure(game.state!, q, k.id);
+            if (then !== scrutinyPressure(game.state!, from, k.id))
+                out[k.name] = { value: `settles at ${then}`, fill: clamp(then / 100) };
+        }
+    } else if (props.finance) {
+        const month = game.state!.month;
+        const credit = (c: Company) => `${money(creditLimit(c))} · ${pct(annualInterestRate(c, month), 1)}`;
+        if (credit(q) !== credit(from))
+            out['Credit'] = { value: `of ${credit(q)}`, fill: clamp(q.debt / Math.max(1, creditLimit(q))) };
+        if (termLimit(q) !== termLimit(from))
+            out['Loans'] = { value: `of ${money(termLimit(q))}`, fill: clamp(termDebt(q) / Math.max(1, termLimit(q))) };
+    } else if (props.dept === 'product') {
+        const a = appealOf(q);
+        set('Appeal', appealOf(from), a, `${ids.includes('nextgen') ? '~' : ''}${a.toFixed(0)}`, a / 100);
+        const age = Math.round(q.product.ageMonths);
+        const T = RULES.tracks;
+        // The operating system only slows a phone past two years: on a younger one, show what it will do then.
+        const young = ids.includes('os') && q.product.ageMonths < T.osAgeingFrom;
+        const rate = young ? ageingRate({ ...q, product: { ...q.product, ageMonths: T.osAgeingFrom } }) : ageingRate(q);
+        const after = `${age} mo · ${pct(rate)}${young ? ' yr 2+' : ''}`;
+        if (after !== `${Math.round(from.product.ageMonths)} mo · ${pct(ageingRate(from))}`)
+            // Only the part that changes, so the label keeps its room.
+            out['Phone age'] = {
+                value: age === Math.round(from.product.ageMonths) ? after.slice(after.indexOf('·') + 2) : after,
+                fill: clamp(age / 48)
+            };
+        const pull = loyaltyMult(q, 12) - 1;
+        set('Loyalty', loyaltyMult(from, 12) - 1, pull, `+${pct(pull)}`, pull / (T.loyalty * 3));
+    } else if (props.dept === 'operations') {
+        const m = p.value.markets[w];
+        const c = regionCapacity(q, w);
+        set('Capacity', regionCapacity(from, w), c, `${num(c)}/mo`, c ? m.produced / c : 0);
+        const cost = regionUnitCost(game.state!, q, w);
+        const now = regionUnitCost(game.state!, from, w);
+        if (cost !== now) out['Unit cost'] = { value: `$${cost}`, fill: -1 };
+        const run = runningCost(q);
+        if (run !== runningCost(from)) out['Running cost'] = { value: `${money(run)}/mo`, fill: -1 };
+    }
+    return out;
+}
+
+/** Projects already running that this screen's bars will feel: the region's own and the company-wide. */
+const underWay = computed(() => p.value.active.filter((a) => !a.countryId || a.countryId === here.value));
+/** The company as it will be once they finish. */
+const built = computed<Company>(() => underWay.value.reduce((c, a) => withAction(a.defId, c), p.value));
+/** What the running projects will do to each bar: on its way, so drawn striped, not solid. */
+const going = computed<Effects>(() =>
+    underWay.value.length
+        ? changes(
+              p.value,
+              built.value,
+              underWay.value.map((a) => a.defId),
+              null
+          )
+        : {}
+);
+/** What the action in hand would add on top of that: muted, since it is not bought. */
+const effects = computed<Effects>(() => {
+    const id = inHand.value;
+    return id ? changes(built.value, withAction(id, built.value), [id], id) : {};
+});
+
+const meters = computed<Meter[]>(() =>
+    [teamMeter.value, ...deptMeters.value].map((m) => ({
+        ...m,
+        going: going.value[m.label],
+        after: effects.value[m.label]
+    }))
+);
+/** Where a stretch of a bar between two fills sits. */
+const stretch = (a: number, b: number) => ({ left: Math.min(a, b) * 100 + '%', width: Math.abs(b - a) * 100 + '%' });
+/** Months the share trend looks back over. */
+const TREND_MONTHS = 3;
+/** Share in this region: a result of everything else, so a figure with its direction, not a bar. */
+const shareStat = computed<Meter>(() => {
+    const share = p.value.markets[here.value].share;
+    const then = game.state!.history.at(-1 - TREND_MONTHS)?.regions[here.value];
+    const past = then?.drivers?.market ? (then.local + then.shipped) / then.drivers.market : null;
+    const move = past === null ? 0 : Math.round((share - past) * 1000) / 10;
+    const label = past === null ? 'Share here' : `Share · ${TREND_MONTHS} mo`;
+    const value = pct(share, 1) + (move ? ` ${move > 0 ? '+' : '−'}${Math.abs(move).toFixed(1)}` : '');
+    // Losing a tenth of the share in a quarter is serious; any fall is worth a look.
+    const tone = move < 0 ? (past && share < past * 0.9 ? 'bad' : 'warn') : '';
+    return { label, value, fill: 0, tone, stat: move > 0 ? '▲' : move < 0 ? '▼' : '▬' };
+});
+
+/** How fast a bar is climbing, when faster than normal. */
+const speedNote = (mult: number) => (mult > 1 ? ` · ${pct(mult)} speed` : '');
 const deptMeters = computed<Meter[]>(() => {
     const m = p.value.markets[here.value];
     const clamp = (v: number) => Math.max(0, Math.min(1, v));
     if (props.dept === 'growth')
         return [
-            { label: 'Awareness', value: pct(m.awareness), fill: clamp(m.awareness), tone: '' },
-            { label: 'Reach', value: pct(m.reach), fill: clamp(m.reach), tone: '' },
-            { label: 'Share here', value: pct(m.share, 1), fill: clamp(m.share * 2), tone: '' }
+            {
+                label: 'Awareness',
+                value: pct(m.awareness) + speedNote(awarenessSpeedMult(p.value, here.value)),
+                fill: clamp(m.awareness),
+                tone: ''
+            },
+            {
+                label: 'Reach',
+                value: pct(m.reach) + speedNote(reachSpeedMult(p.value, here.value)),
+                fill: clamp(m.reach),
+                tone: ''
+            },
+            shareStat.value
         ];
     if (props.dept === 'product') {
-        const appeal = effectiveAppeal(p.value.product) - datedPenalty(p.value.genBehind);
+        const appeal = appealOf(p.value);
         const age = Math.round(p.value.product.ageMonths);
         return [
             { label: 'Appeal', value: appeal.toFixed(0), fill: clamp(appeal / 100), tone: '' },
             {
                 label: 'Phone age',
-                value: `${age} mo`,
+                // The age, and how fast it is climbing (100% is normal; Design, the operating system and the CTO slow it).
+                value: `${age} mo · ${pct(ageingRate(p.value))}`,
                 fill: clamp(age / 48),
                 tone: age > 36 ? 'bad' : age > 24 ? 'warn' : ''
             },
+            // How much harder the offer pulls in markets held for a year (the ecosystem).
             {
-                label: 'Generation',
-                value: `${p.value.product.generation}`,
-                fill: clamp(p.value.product.generation / 4),
+                label: 'Loyalty',
+                value: `+${pct(loyaltyMult(p.value, 12) - 1)}`,
+                fill: clamp((loyaltyMult(p.value, 12) - 1) / (RULES.tracks.loyalty * 3)),
                 tone: ''
             }
         ];
@@ -824,24 +1897,63 @@ const deptMeters = computed<Meter[]>(() => {
     if (props.dept === 'operations') {
         const demand = Math.floor(m.demand);
         const met = demand ? m.units / demand : 1;
-        const prod = productivity(p.value, here.value);
+        // How much of what the lines can make was made last month: empty until the factory has work.
+        const used = m.capacity ? m.produced / m.capacity : 0;
+        const cost = regionUnitCost(game.state!, p.value, here.value);
+        // The bar is what has been taken off the cost of the phone as first built.
+        const plain = regionUnitCost(game.state!, { ...toRaw(p.value), completed: {} }, here.value);
         return [
             {
                 label: 'Capacity',
-                value: `${num(m.capacity)}/mo`,
-                fill: clamp(demand ? m.capacity / demand : 1),
-                tone: ''
-            },
-            {
-                label: 'Demand met',
-                value: pct(met),
-                fill: clamp(met),
-                tone: met < 0.6 ? 'bad' : met < 0.95 ? 'warn' : ''
+                value: `${num(m.capacity)}/mo · ${pct(used)} used`,
+                fill: clamp(used),
+                tone: used >= 0.95 ? 'warn' : ''
             },
             {
                 label: 'Unit cost',
-                value: `$${regionUnitCost(game.state!, p.value, here.value)}`,
-                fill: clamp(prod.automation + prod.skill + 0.05),
+                value: `$${cost}`,
+                fill: plain > 0 ? clamp(((plain - cost) / plain) * 2.5) : 0,
+                tone: ''
+            },
+            {
+                label: 'Running cost',
+                value: `${money(runningCost(p.value))}/mo`,
+                // Against what the region earns; empty until it earns anything.
+                fill: m.revenue > 0 ? clamp(runningCost(p.value) / m.revenue) : 0,
+                tone: ''
+            },
+            {
+                // A result of capacity against orders: a status, and only loud when phones are missing.
+                label: 'Demand',
+                value: met >= 0.95 ? 'Met' : `Short ${pct(1 - met)}`,
+                fill: 0,
+                tone: met < 0.6 ? 'bad' : met < 0.95 ? 'warn' : '',
+                stat: met >= 0.95 ? '✓' : '⚠'
+            }
+        ];
+    }
+    if (props.finance) {
+        const line = creditLimit(p.value);
+        const long = termLimit(p.value);
+        const owed = termDebt(p.value);
+        const price = game.state!.stock.price;
+        return [
+            {
+                label: 'Credit',
+                value: `${money(p.value.debt)} of ${money(line)} · ${pct(annualInterestRate(p.value, game.state!.month), 1)}`,
+                fill: clamp(p.value.debt / Math.max(1, line)),
+                tone: p.value.debt > line * 0.8 ? 'bad' : p.value.debt > line * 0.5 ? 'warn' : ''
+            },
+            {
+                label: 'Loans',
+                value: `${money(owed)} of ${money(long)}`,
+                fill: clamp(owed / Math.max(1, long)),
+                tone: owed > long * 0.8 ? 'warn' : ''
+            },
+            {
+                label: 'Share price',
+                value: `$${price.toFixed(2)}`,
+                fill: clamp(price / game.objectives!.goal),
                 tone: ''
             }
         ];
@@ -861,6 +1973,46 @@ const deptMeters = computed<Meter[]>(() => {
 
 // --- The picture shown while nothing is selected ---
 /** Phones move in or out of this region: it is supplied from home, or it is home and supplies others. */
+/** The team picture: who is there, plus, faintly, what the hire or training on screen would add. */
+const teamArt = computed(() => {
+    const key = team.value;
+    const skill = skillOf(p.value, key);
+    const training = trainingLeft(p.value, key) > 0;
+    const open = selected.value === 'team' ? part_.value : '';
+    return {
+        people: teamSize(p.value, key),
+        need: supportNeed(p.value, key),
+        skill,
+        skillName: skillName(skill),
+        top: TOP_SKILL,
+        coming: open === 'headcount' ? RULES.staff.step : 0,
+        upkeep: teamSplit(p.value, key).upkeep,
+        building: teamSplit(p.value, key).building,
+        consultantCost: consultants(p.value, key) ? `${money(consultantCost(p.value, key))}/mo` : '',
+        training,
+        nextSkill: open === 'skill' && !training && skill < TOP_SKILL
+    };
+});
+/** The factory picture: what stands, what is being built (striped) and what the action on screen would add (faint). */
+const plantArt = computed(() => {
+    const w = here.value;
+    const m = p.value.markets[w];
+    const F = RULES.supply;
+    const coming = (id: 'factory' | 'line') =>
+        p.value.active.some((a) => a.defId === id && a.countryId === w) ? 'going' : inHand.value === id ? 'muted' : '';
+    return {
+        factories: m.factories,
+        lines: m.lines,
+        perFactory: F.factory.maxLines,
+        included: F.factory.includedLines,
+        shifts: m.shifts,
+        maxShifts: F.shifts.max,
+        trucks: !!trucks.value,
+        line: coming('line'),
+        factory: coming('factory'),
+        shift: inHand.value === 'shift'
+    } as const;
+});
 const trucks = computed(() => {
     const m = p.value.markets[here.value];
     if (here.value !== p.value.homeId) return m.transfer || m.shipped > 0;
@@ -895,13 +2047,12 @@ const artFacts = computed((): [string, string, string?][] => {
 /** The one line that needs saying before anything else, if any. */
 const alert = computed(() => {
     if (!chief.value) return `${role.value.dept} has no ${role.value.title}. Hire one to open this department.`;
-    if (p.value.funds[props.dept] < 0)
-        return `This department's fund is overdrawn by ${money(-p.value.funds[props.dept])}. Nothing can be bought until it recovers.`;
+    if (p.value.funds[seat.value] < 0)
+        return `This department's fund is overdrawn by ${money(-p.value.funds[seat.value])}. Nothing can be bought until it recovers.`;
     const need = supportNeed(p.value, team.value);
     const have = teamSize(p.value, team.value);
-    const top = nextToLapse(p.value, team.value);
-    if (have < need && top)
-        return `This team cannot support what it has built: ${have} of the ${need} people needed. ${top.def.name} level ${top.held} will be lost in ${lapseIn(p.value, team.value)} mo. Hire under Headcount.`;
+    if (have < need)
+        return `This team is too small for what it has built: ${have} of the ${need} people needed. Consultants cover the gap at ${money(consultantCost(p.value, team.value))}/mo from this fund. Hire under Headcount to send them home.`;
     if (props.dept === 'growth' && p.value.marketingPaused)
         return 'The Marketing fund cannot cover advertising, so awareness is fading.';
     return '';
@@ -915,14 +2066,15 @@ const alert = computed(() => {
             <span v-else class="ico">{{ deptDef.icon }}</span>
             <div>
                 <h2>
-                    {{ deptDef.name }}<span v-if="where" class="where"> · {{ regionName }}</span>
+                    {{ finance ? 'Finance' : dept === 'governance' ? 'Legal' : deptDef.name
+                    }}<span v-if="where" class="where"> · {{ regionName }}</span>
                 </h2>
                 <div v-if="notEntered" class="elsewhere">
                     You do not sell in {{ notEntered }} yet, so this is {{ regionName }}. Enter {{ notEntered }} from
                     its panel on the map.
                 </div>
                 <div v-else-if="dept === 'governance' && !atHome" class="muted hq-note">
-                    Compliance is built here. Legal, Audit and Treasury are run from
+                    Compliance is built here. Legal is run from
                     {{ COUNTRY_BY_ID[p.homeId].name }}.
                 </div>
                 <div v-else-if="chief" class="muted small">
@@ -930,6 +2082,24 @@ const alert = computed(() => {
                 </div>
                 <div v-else class="muted small">{{ deptDef.blurb }}</div>
             </div>
+            <nav v-if="projects.length" class="dept-projects" aria-label="Projects running in this department">
+                <button
+                    v-for="x in projects"
+                    :key="x.uid"
+                    class="dproj"
+                    :class="{ stalled: x.stalled }"
+                    :disabled="x.fixed"
+                    :aria-label="`${x.name}, ${x.sub}, ${Math.round(x.done * 100)}% done`"
+                    @click="x.run"
+                >
+                    <span class="pico">{{ x.icon }}</span>
+                    <span class="ptxt"
+                        ><b>{{ x.name }}</b
+                        ><small>{{ x.sub }}</small></span
+                    >
+                    <i :style="{ width: x.done * 100 + '%' }"></i>
+                </button>
+            </nav>
             <span v-if="game.speed > 0" class="held">⏸ Time paused while this is open</span>
             <button class="close" aria-label="Close" @click="game.panel = null">✕</button>
         </header>
@@ -944,6 +2114,9 @@ const alert = computed(() => {
                 @click="game.deptRegion = r.id"
             >
                 {{ r.name }}
+                <span v-if="waiting(r.id)" class="tab-badge" :aria-label="`${waiting(r.id)} cases to answer`"
+                    >⚖ {{ waiting(r.id) }}</span
+                >
             </button>
         </div>
         <p v-if="alert" class="dept-alert">⚠ {{ alert }}</p>
@@ -959,24 +2132,30 @@ const alert = computed(() => {
                                     v-for="t in lane.tiles"
                                     :key="t.key"
                                     class="node"
-                                    :class="[t.state, { sel: selected === t.key, lapsing: t.lapse }]"
+                                    :class="[t.state, { sel: selected === t.key }]"
                                     :style="{ '--p': t.progress }"
                                     :aria-label="`${lane.name}${lane.tiles.length > 1 || t.badge ? ' ' + t.badge : ''}: ${t.state}`"
                                     @click="pick(t.key)"
                                 >
                                     <span class="ico">{{ t.icon }}</span>
                                     <span v-if="t.badge" class="num">{{ t.badge }}</span>
-                                    <span v-if="t.lapse" class="lapse">Lost in {{ t.lapse }} mo</span>
+                                    <span v-if="t.firm" class="firm" aria-label="Consulting firm">🏢</span>
                                 </button>
                             </div>
                             <div class="lane-name">{{ lane.name }}</div>
                         </div>
                     </div>
                 </section>
+                <p v-if="!chief" class="dept-locked muted">
+                    Hire a {{ role.title }} to open {{ role.dept }}. Its actions appear here once the seat is filled.
+                </p>
             </div>
 
             <aside class="inspector" aria-live="polite">
                 <template v-if="inspector">
+                    <button v-if="inspector.back" class="insp-back" @click="inspector.back.run">
+                        {{ inspector.back.label }}
+                    </button>
                     <div class="insp-head">
                         <OfficerAvatar v-if="inspector.avatar" :name="inspector.avatar" :region="p.homeId" />
                         <span v-else class="insp-ico">{{ inspector.icon }}</span>
@@ -984,8 +2163,140 @@ const alert = computed(() => {
                             <div class="muted small">{{ inspector.title }}</div>
                             <b>{{ inspector.name }}</b>
                         </div>
+                        <button
+                            v-if="inspector.corner"
+                            class="insp-corner"
+                            :aria-label="inspector.corner.label"
+                            :title="inspector.corner.label"
+                            @click="inspector.corner.run"
+                        >
+                            {{ inspector.corner.icon }}
+                        </button>
                     </div>
-                    <p class="insp-text">{{ inspector.text }}</p>
+                    <template
+                        v-for="row in [inspector.parts, inspector.levels]"
+                        :key="row === inspector.parts ? 'parts' : 'levels'"
+                    >
+                        <div
+                            v-if="row?.length && (row === inspector.parts || row.length > 1)"
+                            class="insp-icons"
+                            role="tablist"
+                            :style="
+                                row === inspector.parts && inspector.heads?.length === 1
+                                    ? { gridTemplateColumns: 'repeat(' + inspector.heads[0].span + ', minmax(0, 1fr))' }
+                                    : undefined
+                            "
+                            :aria-label="row === inspector.parts ? 'Action' : 'Level'"
+                        >
+                            <template v-if="row === inspector.parts">
+                                <span
+                                    v-for="h in inspector.heads ?? []"
+                                    :key="h.title"
+                                    class="grp"
+                                    :style="{ gridColumn: 'span ' + h.span }"
+                                    >{{ h.title }}</span
+                                >
+                            </template>
+                            <button
+                                v-for="x in row"
+                                :key="x.badge + x.label"
+                                class="pick"
+                                role="tab"
+                                :aria-selected="x.on"
+                                :aria-label="`${x.label} ${x.badge}`"
+                                @click="x.run"
+                            >
+                                <span class="node" :class="x.state" :style="{ '--p': x.progress }">
+                                    <span class="ico">{{ x.icon }}</span>
+                                    <span v-if="x.badge" class="num">{{ x.badge }}</span>
+                                </span>
+                                <span class="lane-name">{{ x.label }}</span>
+                            </button>
+                        </div>
+                    </template>
+                    <FactoryArt v-if="inspector.plant" class="insp-plant" v-bind="plantArt" />
+                    <TeamArt v-if="inspector.team" v-bind="teamArt" />
+                    <div v-if="inspector.plan" class="insp-plan">
+                        <div
+                            class="plan-bar"
+                            role="img"
+                            :aria-label="`${inspector.plan.upkeep} on upkeep, ${inspector.plan.building} building, ${inspector.plan.free} free`"
+                        >
+                            <i class="upkeep" :style="{ flexGrow: inspector.plan.upkeep }"></i>
+                            <i class="building" :style="{ flexGrow: inspector.plan.building }"></i>
+                            <i class="free" :style="{ flexGrow: inspector.plan.free }"></i>
+                            <u
+                                v-if="inspector.plan.ahead && inspector.plan.have"
+                                :style="{
+                                    left: Math.min(100, (inspector.plan.ahead / inspector.plan.have) * 100) + '%'
+                                }"
+                            ></u>
+                        </div>
+                        <ul class="plan-key">
+                            <li>
+                                <i class="upkeep"></i>Upkeep <b>{{ inspector.plan.upkeep }}</b>
+                            </li>
+                            <li>
+                                <i class="building"></i>Building <b>{{ inspector.plan.building }}</b>
+                            </li>
+                            <li>
+                                <i class="free"></i>Free <b>{{ inspector.plan.free }}</b>
+                            </li>
+                        </ul>
+                        <p v-if="inspector.plan.ahead" class="plan-ahead">
+                            ▲ Upkeep is heading to {{ inspector.plan.ahead }} as sales grow
+                        </p>
+                        <ul v-if="inspector.plan.projects.length" class="plan-projects">
+                            <li v-for="x in inspector.plan.projects" :key="x.name" :class="{ stalled: x.stalled }">
+                                <span>{{ x.name }}</span><span>{{ x.people }} people</span><b>{{ x.eta }}</b>
+                            </li>
+                        </ul>
+                    </div>
+                    <p v-if="inspector.text" class="insp-text">{{ inspector.text }}</p>
+                    <div v-if="inspector.needs?.length" class="insp-needs" aria-label="What this project needs">
+                        <component
+                            :is="n.run ? 'button' : 'div'"
+                            v-for="n in inspector.needs"
+                            :key="n.label"
+                            class="need"
+                            :class="n.tone"
+                            :aria-label="`${n.label}: ${n.value}${n.sub ? ', ' + n.sub : ''}`"
+                            @click="n.run?.()"
+                        >
+                            <span class="nico">{{ n.icon }}</span>
+                            <small>{{ n.label }}</small>
+                            <b>{{ n.value }}</b>
+                            <span v-if="n.dots" class="dots"
+                                ><i v-for="k in n.dots.total" :key="k" :class="{ on: k <= n.dots.on }"></i
+                            ></span>
+                            <small v-if="n.sub" class="nsub">{{ n.sub }}</small>
+                        </component>
+                    </div>
+                    <OsArt
+                        v-if="inspector.software"
+                        class="insp-phone"
+                        :os="timesCompleted(p, 'os')"
+                        :ecosystem="timesCompleted(p, 'ecosystem')"
+                        :name="p.name"
+                    />
+                    <PhoneArt
+                        v-if="inspector.phone"
+                        class="insp-phone"
+                        :generation="p.product.generation"
+                        :appeal="Math.round(appealOf(p))"
+                        :age="Math.round(p.product.ageMonths)"
+                        :phase="lifecyclePhase(p.product.ageMonths)"
+                        :name="p.name"
+                    />
+                    <button v-if="inspector.main" class="btn big primary insp-main" @click="inspector.main.run">
+                        {{ inspector.main.label }}
+                    </button>
+                    <dl v-if="inspector.rows?.length" class="insp-rows">
+                        <div v-for="r in inspector.rows" :key="r.name" :class="{ me: r.me }">
+                            <dt>{{ r.name }}</dt>
+                            <dd>{{ r.value }}</dd>
+                        </div>
+                    </dl>
                     <ul v-if="inspector.facts.length" class="insp-facts">
                         <li v-for="f in inspector.facts" :key="f">{{ f }}</li>
                     </ul>
@@ -1001,7 +2312,8 @@ const alert = computed(() => {
                             :aria-valuenow="Math.round(inspector.progress.done * 100)"
                         >
                             <div class="bar"><i :style="{ width: inspector.progress.done * 100 + '%' }"></i></div>
-                            <span>
+                            <span v-if="inspector.progress.label">{{ inspector.progress.label }}</span>
+                            <span v-else>
                                 {{ inspector.progress.stalled ? 'Stalled · ' : ''
                                 }}{{ Math.round(inspector.progress.done * 100) }}%
                             </span>
@@ -1041,7 +2353,7 @@ const alert = computed(() => {
                 <div v-else-if="dept === 'product'" class="insp-empty">
                     <PhoneArt
                         :generation="p.product.generation"
-                        :appeal="Math.round(effectiveAppeal(p.product) - datedPenalty(p.genBehind))"
+                        :appeal="Math.round(appealOf(p))"
                         :age="Math.round(p.product.ageMonths)"
                         :phase="lifecyclePhase(p.product.ageMonths)"
                         :name="p.name"
@@ -1056,14 +2368,7 @@ const alert = computed(() => {
                         :people="teamSize(p, team)"
                         :chief="!!chief"
                     />
-                    <FactoryArt
-                        v-else-if="dept === 'operations'"
-                        :factories="p.markets[here].factories"
-                        :lines="p.markets[here].lines"
-                        :slots="lineSlots(p, here)"
-                        :shifts="p.markets[here].shifts"
-                        :trucks="trucks"
-                    />
+                    <FactoryArt v-else-if="dept === 'operations'" v-bind="plantArt" />
                     <ScalesArt v-else :value="worstScrutiny.value" :band="worstScrutiny.band" />
                     <dl class="art-facts">
                         <template v-for="f in artFacts" :key="f[0]">
@@ -1076,23 +2381,55 @@ const alert = computed(() => {
             </aside>
         </div>
 
-        <footer class="dept-bar">
+        <footer class="dept-bar" :class="{ wide: meters.length > 4 }">
             <button class="budget" aria-label="Adjust budgets" @click="game.panel = 'budget'">
-                <span class="muted small">Budget · {{ Math.round(p.budgetShare[dept] * 100) }}%</span>
-                <b :class="{ neg: p.funds[dept] < 0 }">{{ money(p.funds[dept]) }}</b>
+                <span class="muted small">Budget · {{ Math.round(p.budgetShare[seat] * 100) }}%</span>
+                <b :class="{ neg: p.funds[seat] < 0 }">{{ money(p.funds[seat]) }}</b>
             </button>
             <div
                 v-for="m in meters"
                 :key="m.label"
                 class="dmeter"
-                :class="[m.tone, { tap: m.opens }]"
-                @click="m.opens && pick(m.opens)"
+                :class="[m.tone, { tap: m.opens, stat: m.stat }]"
+                @click="m.opens && openMeter(m.opens)"
             >
                 <div class="dmeter-head">
-                    <span>{{ m.label }}</span><b>{{ m.value }}</b>
+                    <span>{{ m.label }}</span>
+                    <b
+                        ><i v-if="m.stat" class="mark">{{ m.stat }}</i
+                        >{{ m.value }}<em v-if="m.after" class="after"> → {{ m.after.value }}</em
+                        ><em v-else-if="m.going" class="going"> ⇢ {{ m.going.value }}</em></b
+                    >
                 </div>
-                <div class="dmeter-bar"><i :style="{ width: m.fill * 100 + '%' }"></i></div>
+                <div v-if="!m.stat" class="dmeter-bar">
+                    <i :style="{ width: m.fill * 100 + '%' }"></i>
+                    <u
+                        v-if="m.going && m.going.fill >= 0 && m.going.fill !== m.fill"
+                        class="going"
+                        :style="stretch(m.fill, m.going.fill)"
+                    ></u>
+                    <u
+                        v-if="m.after && m.after.fill >= 0"
+                        :style="stretch(m.going && m.going.fill >= 0 ? m.going.fill : m.fill, m.after.fill)"
+                    ></u>
+                </div>
             </div>
+            <button
+                v-if="badge"
+                class="dbadge"
+                :class="{ on: badge.on, sel: selected === badge.key }"
+                :aria-label="`Badge: ${badge.name}${badge.on ? '' : ', not earned yet'}`"
+                @click="pick(badge.key)"
+            >
+                <span class="ico">{{ badge.icon }}</span>
+                <span class="txt">
+                    <small>{{ badge.label }}</small>
+                    <b v-if="!badgeAfter">{{ badge.name }}</b>
+                    <b v-else class="after"
+                        >→ {{ badgeAfter.name }}{{ badgeAfter.on || badgeAfter.key === 'class' ? '' : ' lost' }}</b
+                    >
+                </span>
+            </button>
         </footer>
     </div>
 </template>

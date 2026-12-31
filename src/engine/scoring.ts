@@ -27,6 +27,16 @@ export interface Objectives {
     /** Months in a row the listed price has held at or above the target. */
     held: number;
     priceMet: boolean;
+    /** The share price milestone being worked toward, and how many have been reached. */
+    goal: number;
+    milestones: number;
+}
+
+/** The share price to hold next: the listed milestones in turn, then doubling without end. */
+export function nextMilestone(state: GameState): number {
+    const M = RULES.stock.milestones;
+    const i = state.stock.milestones ?? 0;
+    return i < M.length ? M[i] : M[M.length - 1] * Math.pow(2, i - M.length + 1);
 }
 
 export function objectives(state: GameState): Objectives {
@@ -38,7 +48,9 @@ export function objectives(state: GameState): Objectives {
         price: state.stock.price,
         listed: state.stock.public,
         held: state.stock.above,
-        priceMet: state.stock.public && state.stock.price >= RULES.stock.target
+        priceMet: state.stock.public && state.stock.price >= nextMilestone(state),
+        goal: nextMilestone(state),
+        milestones: state.stock.milestones ?? 0
     };
 }
 
@@ -83,8 +95,32 @@ export function evaluateOutcome(state: GameState): void {
         state.status = 'lost';
         state.endReason = 'The corporation could not meet its obligations and the banks refused further credit.';
     } else if (state.stock.public && state.stock.above >= RULES.stock.holdMonths) {
-        state.status = 'won';
-        state.endReason = `Your shares have held above $${RULES.stock.target} after ${Math.floor(state.month / 12)} years and ${state.month % 12} months.`;
+        // A milestone, not an ending: the game stops to mark it and carries on toward the next.
+        const reached = nextMilestone(state);
+        state.stock.milestones = (state.stock.milestones ?? 0) + 1;
+        state.stock.above = 0;
+        const next = nextMilestone(state);
+        const usd = (n: number) => '$' + n.toLocaleString('en-US');
+        const when = Math.floor(state.month / 12) + ' years and ' + (state.month % 12) + ' months';
+        const text =
+            'Your shares have held at ' +
+            usd(reached) +
+            ' or more for ' +
+            RULES.stock.holdMonths +
+            ' months, ' +
+            when +
+            ' in. The next milestone is ' +
+            usd(next) +
+            '.';
+        state.log.push({ month: state.month, kind: 'good', title: 'Milestone: ' + usd(reached) + ' a share', text });
+        if (!state.pending)
+            state.pending = {
+                id: 'milestone',
+                title: '🏆 ' + usd(reached) + ' a share',
+                text,
+                amount: 0,
+                options: [{ label: 'Keep going', desc: 'Next: hold ' + usd(next) + '.' }]
+            };
     } else if (state.stock.floor >= E.sharePriceFloorMonths) {
         state.status = 'lost';
         state.endReason = `Your shares have been worthless for ${E.sharePriceFloorMonths} months. The investors have wound the company up.`;
@@ -106,7 +142,7 @@ export function finalScore(state: GameState): number {
     const o = objectives(state);
     const base =
         Math.round(o.price * 100) + Math.round(o.share * 10000) + o.markets * 100 + Math.round((p.cash - p.debt) / 1e6);
-    // Winning is worth a bonus, larger the sooner it comes.
-    const speed = state.status === 'won' ? Math.max(0, RULES.totalMonths - state.month) * 50 + 2000 : 0;
+    // Each share price milestone reached is worth a bonus.
+    const speed = (state.stock.milestones ?? 0) * 2000;
     return Math.max(0, base + speed);
 }

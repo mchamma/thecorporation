@@ -3,9 +3,18 @@ import { INITIATIVE_BY_ID, TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
 import { allFactoryWorkers, allShiftWages } from './factory';
-import { noteLayoff, officerSalary, vacancyBlocker } from './officers';
+import { noteLayoff, officerSalary, seatOf, vacancyBlocker } from './officers';
 import { costIndex, isRegionalTrack } from './tracks';
-import type { ActiveInitiative, Company, Dept, GameEvent, GameState, InitiativeDef, InitiativeEffect } from './types';
+import type {
+    ActiveInitiative,
+    Company,
+    Dept,
+    GameEvent,
+    GameState,
+    InitiativeDef,
+    InitiativeEffect,
+    Seat
+} from './types';
 
 const S = RULES.staff;
 export const HQ = 'hq';
@@ -68,9 +77,27 @@ export function teamSales(company: Company, key: string): number {
     return company.markets[region]?.revenue ?? 0;
 }
 
+/**
+ * The sales a team's workload is judged on: last month's, smoothed over recent months so that a jump
+ * in sales raises the work gradually and leaves time to hire.
+ */
+export function smoothedSales(company: Company, key: string): number {
+    return company.salesAvg?.[teamRegion(key)] ?? teamSales(company, key);
+}
+
+/** Month close: move each smoothed figure part of the way toward last month's sales. */
+export function updateSalesAvg(company: Company): void {
+    const avg = (company.salesAvg ??= {});
+    const step = (id: string, now: number) => {
+        avg[id] = avg[id] === undefined ? now : avg[id] + (now - avg[id]) / P.salesSmoothingMonths;
+    };
+    step(HQ, company.last.revenue);
+    for (const c of COUNTRIES) if (company.markets[c.id].present) step(c.id, company.markets[c.id].revenue);
+}
+
 /** How much bigger the team's work is than in a small market: 1 up to the reference sales, then in proportion. */
-export function sizeScale(company: Company, key: string): number {
-    return Math.max(1, teamSales(company, key) / P.salesPerScale[teamDept(key)]);
+export function sizeScale(company: Company, key: string, sales = smoothedSales(company, key)): number {
+    return Math.max(1, sales / P.salesPerScale[teamDept(key)]);
 }
 
 /** The levels a team holds, track by track. A phone generation is not a level to maintain. */
@@ -99,62 +126,83 @@ export function levelCount(company: Company, key: string): number {
 }
 
 /** People the team needs to keep what it has built running: a few per level, more as sales grow. */
-export function supportNeed(company: Company, key: string): number {
-    return Math.ceil(levelCount(company, key) * P.supportPerLevel * sizeScale(company, key) - 1e-9);
+export function supportNeed(company: Company, key: string, extraLevels = 0): number {
+    return Math.ceil((levelCount(company, key) + extraLevels) * P.supportPerLevel * sizeScale(company, key) - 1e-9);
 }
 
-/** The level a team loses first when it cannot support what it has built: its highest one. */
-export function nextToLapse(company: Company, key: string) {
-    let top: ReturnType<typeof teamLevels>[number] | null = null;
-    for (const l of teamLevels(company, key)) if (!top || l.held >= top.held) top = l;
-    return top;
+/** Where the number is heading: the people the team would need if last month's sales held. */
+export function supportNeedAhead(company: Company, key: string, extraLevels = 0): number {
+    return Math.ceil(
+        (levelCount(company, key) + extraLevels) *
+            P.supportPerLevel *
+            sizeScale(company, key, teamSales(company, key)) -
+            1e-9
+    );
 }
 
-/** Month closes left before a short team loses a level. */
-export function lapseIn(company: Company, key: string): number {
-    return Math.max(1, P.rollbackMonths - (company.shortMonths[key] ?? 0));
+/** Levels this team is building right now: each will need people to keep it running once it is finished. */
+export function levelsUnderWay(company: Company, key: string): number {
+    return teamProjects(company, key).filter((a) => INITIATIVE_BY_ID[a.defId].levels && a.defId !== 'nextgen').length;
+}
+
+/** People the team will need once everything it is building is finished. */
+export function supportNeedSoon(company: Company, key: string): number {
+    return supportNeed(company, key, levelsUnderWay(company, key));
 }
 
 /**
- * Month close for the player: a team smaller than its levels need is warned, and after a few months
- * still short it loses its highest level, then another, until it can support what is left.
+ * Consultants standing in for the people a team is short of. Nothing a team has built is lost when it
+ * is too small: the gap is filled, at a steep price, until the team is hired back up. They keep what
+ * is built running and do no project work.
  */
+export function consultants(company: Company, key: string): number {
+    if (!company.isPlayer) return 0;
+    return Math.max(0, supportNeed(company, key) - teamSize(company, key));
+}
+
+/** What one team's consultants cost a month: a multiple of the salary of the people they replace. */
+export function consultantCost(company: Company, key: string): number {
+    return Math.round(consultants(company, key) * salaryOf(company, key) * P.consultantMultiple);
+}
+
+/** The month's consultant bill, for one fund or for the whole company. */
+export function consultantBill(company: Company, fund?: Seat): number {
+    if (!company.isPlayer) return 0;
+    let total = 0;
+    for (const key of teamKeys(company))
+        if (!fund || seatOf(teamDept(key)) === fund) total += consultantCost(company, key);
+    return total;
+}
+
+/** Month close for the player: note when consultants are brought in for a team, and when they leave. */
 export function updateSupport(state: GameState, company: Company, events: GameEvent[]): void {
-    const DEPT_NAMES = { growth: 'Marketing', product: 'Product', operations: 'Operations', governance: 'Governance' };
+    const DEPT_NAMES = {
+        growth: 'Marketing',
+        product: 'Engineering',
+        operations: 'Operations',
+        governance: 'Legal'
+    };
     for (const key of teamKeys(company)) {
-        const need = supportNeed(company, key);
-        const have = teamSize(company, key);
-        const top = nextToLapse(company, key);
-        if (have >= need || !top) {
+        const hired = consultants(company, key);
+        if (!hired) {
             delete company.shortMonths[key];
             continue;
         }
+        const months = (company.shortMonths[key] ?? 0) + 1;
+        company.shortMonths[key] = months;
+        if (months > 1) continue;
         const region = teamRegion(key);
         const regionName = COUNTRIES.find((c) => c.id === region)?.name;
         const team = `${regionName ?? 'Company-wide'} ${DEPT_NAMES[teamDept(key)]}`;
-        const months = (company.shortMonths[key] ?? 0) + 1;
-        if (months >= P.rollbackMonths) {
-            company.completed[top.completedKey] = top.held - 1;
-            if (top.def.id === 'supply') company.supplyResilience = Math.max(0, company.supplyResilience - 1);
-            company.shortMonths[key] = 0;
-            events.push({
-                month: state.month,
-                kind: 'bad',
-                title: `${top.def.name} level ${top.held} lost${regionName ? ` in ${regionName}` : ''}`,
-                text: `${team} has ${have} ${have === 1 ? 'person' : 'people'} and needed ${need} to keep what it built running. The level has to be built again.`,
-                countryId: regionName ? region : undefined
-            });
-            continue;
-        }
-        company.shortMonths[key] = months;
-        if (months === 1)
-            events.push({
-                month: state.month,
-                kind: 'bad',
-                title: `${team} cannot support what it has built`,
-                text: `It needs ${need} people to keep its ${levelCount(company, key)} levels running and has ${have}. ${top.def.name} level ${top.held} will be lost in ${P.rollbackMonths - months} months unless you hire.`,
-                countryId: regionName ? region : undefined
-            });
+        const need = supportNeed(company, key);
+        const have = teamSize(company, key);
+        events.push({
+            month: state.month,
+            kind: 'bad',
+            title: `Consultants brought in: ${team}`,
+            text: `The team needs ${need} people to keep its ${levelCount(company, key)} levels running and has ${have}. ${hired} ${hired === 1 ? 'consultant covers' : 'consultants cover'} the gap at ${P.consultantMultiple} times a salary, $${consultantCost(company, key).toLocaleString('en-US')} a month from the department's fund, until you hire. The number needed rises with sales${regionName ? ' in the region' : ''}.`,
+            countryId: regionName ? region : undefined
+        });
     }
 }
 
@@ -164,14 +212,22 @@ export function teamProjects(company: Company, key: string): ActiveInitiative[] 
 }
 
 /**
- * People working on one project this month. A team splits its people equally between its running
+ * People who can build: the ones not needed to keep what the team has built running. Upkeep comes
+ * first, so a team that is all upkeep builds nothing until it hires.
+ */
+export function freePeople(company: Company, key: string): number {
+    return Math.max(0, teamSize(company, key) - supportNeed(company, key));
+}
+
+/**
+ * People working on one project this month. A team splits its free people equally between its running
  * projects, and a project cannot use more than its full-speed crew. `sharing` is how many projects the
  * team is split between (defaults to what it runs now). Rivals always field the full crew.
  */
 export function crewOn(company: Company, key: string, people: number, sharing?: number): number {
     if (!company.isPlayer) return people;
     const n = Math.max(1, sharing ?? teamProjects(company, key).length);
-    return Math.min(people, teamSize(company, key) / n);
+    return Math.min(people, freePeople(company, key) / n);
 }
 
 /** Months until a running project finishes at the team's current size. */
@@ -207,6 +263,10 @@ export const TOP_SKILL = SKILLS.length - 1;
 export function skillOf(company: Company, key: string): number {
     return Math.min(TOP_SKILL, company.skill[key] ?? 0);
 }
+/** Share of a job's planned time a team saves by being more skilled than the job asks. */
+export function skillSaving(company: Company, key: string, needed: number): number {
+    return Math.max(0, skillOf(company, key) - needed) * S.skillSpeed;
+}
 export function skillName(skill: number): string {
     return SKILLS[Math.min(TOP_SKILL, Math.max(0, skill))].name;
 }
@@ -230,13 +290,13 @@ export function trainCost(company: Company, key: string): number {
 
 export function trainBlocker(company: Company, key: string): string | null {
     if (!teamExists(company, key)) return 'No such team';
-    const vacant = vacancyBlocker(company, teamDept(key));
+    const vacant = vacancyBlocker(company, seatOf(teamDept(key)));
     if (vacant) return vacant;
     if (skillOf(company, key) >= TOP_SKILL) return `Already ${skillName(TOP_SKILL)}`;
     if (trainingLeft(company, key) > 0) return 'Training already under way';
     if (teamSize(company, key) <= 0) return 'Nobody to train';
     const cost = trainCost(company, key);
-    if (cost > budgetLeft(company, teamDept(key))) return `Over budget: training costs $${cost / 1000}k`;
+    if (cost > budgetLeft(company, seatOf(teamDept(key)))) return `Over budget: training costs $${cost / 1000}k`;
     if (company.cash < cost) return 'Not enough cash';
     return null;
 }
@@ -248,7 +308,7 @@ export function train(company: Company, key: string): string | null {
     const cost = trainCost(company, key);
     company.cash -= cost;
     company.monthSpend += cost;
-    spendFrom(company, teamDept(key), cost);
+    spendFrom(company, seatOf(teamDept(key)), cost);
     company.training[key] = Math.max(1, SKILLS[skillOf(company, key) + 1].trainingMonths);
     return null;
 }
@@ -274,18 +334,16 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
     }
 }
 
-/** Monthly salaries of one department, across all its teams. */
-export function payroll(company: Company, dept: Dept): number {
-    let total = 0;
-    for (const key in company.staff) if (teamDept(key) === dept) total += teamPayroll(company, key);
-    // The department's chief officer is paid from its fund too.
-    total += officerSalary(company, dept);
+/** Monthly salaries paid from one fund: its teams and its chief officer. The Finance fund pays only the CFO. */
+export function payroll(company: Company, dept: Seat): number {
+    let total = officerSalary(company, dept);
+    for (const key in company.staff) if (seatOf(teamDept(key)) === dept) total += teamPayroll(company, key);
     // Shift workers in the factories are paid from the Operations fund.
     return dept === 'operations' ? total + allShiftWages(company) : total;
 }
-export function staffIn(company: Company, dept: Dept): number {
+export function staffIn(company: Company, dept: Seat): number {
     let people = 0;
-    for (const key in company.staff) if (teamDept(key) === dept) people += company.staff[key];
+    for (const key in company.staff) if (seatOf(teamDept(key)) === dept) people += company.staff[key];
     return dept === 'operations' ? people + allFactoryWorkers(company) : people;
 }
 export function headcount(company: Company): number {
@@ -296,7 +354,8 @@ export function headcount(company: Company): number {
 export function totalPayroll(company: Company): number {
     let total = 0;
     for (const key in company.staff) total += teamPayroll(company, key);
-    for (const d of ['growth', 'product', 'operations', 'governance'] as Dept[]) total += officerSalary(company, d);
+    for (const d of ['growth', 'product', 'operations', 'governance', 'legal'] as const)
+        total += officerSalary(company, d);
     return total + allShiftWages(company);
 }
 
@@ -321,11 +380,11 @@ const validPeople = (people: number) => Number.isInteger(people) && people >= 1 
 export function hireBlocker(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
     if (!teamExists(company, key)) return 'No such team';
     if (!validSteps(steps) || !validPeople(people)) return 'Invalid number of people';
-    const vacant = vacancyBlocker(company, teamDept(key));
+    const vacant = vacancyBlocker(company, seatOf(teamDept(key)));
     if (vacant) return vacant;
     const cost = hireCost(company, key, steps, people);
     if (teamSize(company, key) + people > S.maxTeam) return `A team tops out at ${S.maxTeam} people`;
-    if (cost > budgetLeft(company, teamDept(key)))
+    if (cost > budgetLeft(company, seatOf(teamDept(key))))
         return `Over budget: recruiting costs $${Math.round(cost / 1000).toLocaleString('en-US')}k`;
     if (company.cash < cost) return 'Not enough cash';
     return null;
@@ -338,7 +397,7 @@ export function hire(company: Company, key: string, steps = 1, people = steps * 
     const cost = hireCost(company, key, steps, people);
     company.cash -= cost;
     company.monthSpend += cost;
-    spendFrom(company, teamDept(key), cost);
+    spendFrom(company, seatOf(teamDept(key)), cost);
     company.staff[key] = teamSize(company, key) + people;
     return null;
 }
@@ -367,7 +426,7 @@ export function layOff(
     company.cash -= cost;
     company.monthSpend += cost;
     company.staff[key] = teamSize(company, key) - people;
-    noteLayoff(company, teamDept(key));
+    noteLayoff(company, seatOf(teamDept(key)));
     if (company.isPlayer) state.board.sentiment = Math.max(0, state.board.sentiment - S.layoffBoard);
     return null;
 }

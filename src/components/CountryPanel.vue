@@ -15,6 +15,8 @@ import {
     reachPlateau
 } from '../engine/market';
 import { isLarge, isRegulated, isWealthy } from '../engine/tracks';
+import { regionUnitCost } from '../engine/finance';
+import { boost } from '../engine/officers';
 import { RULES } from '../industries/consumer-electronics';
 import { MAP_MODES, useGameStore } from '../stores/game';
 import { dateLabel, money, num, pct } from '../utils/format';
@@ -52,6 +54,18 @@ const refPrice = computed(() => (game.state && def.value ? Math.round(localRefPr
 const unmet = computed(() => (pos.value ? Math.max(0, Math.floor(pos.value.demand) - pos.value.units) : 0));
 const isHome = computed(() => def.value?.id === game.player?.homeId);
 const homeName = computed(() => (game.player ? COUNTRY_BY_ID[game.player.homeId].name : ''));
+/**
+ * What one phone sold here costs to supply this month: made in this region's factory, or, with no
+ * factory here, made at home and shipped in.
+ */
+const unitCost = computed(() => {
+    const s = game.state;
+    const p = game.player;
+    if (!s || !p || !def.value || !pos.value) return { cost: 0, note: '' };
+    if (isHome.value || pos.value.capacity > 0) return { cost: regionUnitCost(s, p, def.value.id), note: 'made here' };
+    const freight = Math.round(RULES.supply.shippingCostPerUnit * (1 - 2 * boost(p, 'logistics')));
+    return { cost: regionUnitCost(s, p, p.homeId) + freight, note: `made in ${homeName.value}, $${freight} freight` };
+});
 /** Units the home region shipped to the others last month. */
 const shippedOut = computed(() =>
     game.player ? Object.values(game.player.markets).reduce((sum, m) => sum + (m.present ? m.shipped : 0), 0) : 0
@@ -100,7 +114,7 @@ function setOffset(e: Event) {
     });
 }
 const traitHelp = {
-    wealth: 'Wealthy markets respond best to Online ads, Retail partners and Engineering; emerging markets to Distributors, Performance and Emerging-market operations.',
+    wealth: 'Wealthy markets respond best to Online ads, Retail partners and Product design; emerging markets to Distributors, Performance and Emerging-market operations.',
     size: 'Large markets respond best to Mass media.',
     regulated: 'Needs Compliance level 2 before you can enter. Other regions need level 1.'
 };
@@ -259,6 +273,17 @@ const news = computed(() =>
                 <div class="stat">
                     <label>Office and sales network</label><b>{{ money(running) }}/mo</b>
                 </div>
+                <div class="stat">
+                    <label>Unit cost · {{ unitCost.note }}</label
+                    ><b>${{ num(unitCost.cost) }}</b>
+                </div>
+                <div class="stat">
+                    <label>Margin per phone at ${{ pos.price }}</label
+                    ><b :class="{ neg: pos.price < unitCost.cost }"
+                        >${{ num(pos.price - unitCost.cost) }} ·
+                        {{ pct(pos.price ? (pos.price - unitCost.cost) / pos.price : 0) }}</b
+                    >
+                </div>
             </div>
         </section>
 
@@ -293,7 +318,11 @@ const news = computed(() =>
             </label>
             <p v-if="unmet > 0 && game.state!.month > 0" class="warn">
                 ⚠ {{ num(unmet) }} units of demand went unserved last month.
-                <template v-if="isHome">Expand the factory here (Operations) or raise the price below.</template>
+                <template v-if="pos.capacity > 0 && pos.produced < pos.capacity">
+                    The factory here had planned for fewer buyers and has capacity to spare: it follows demand and
+                    catches up next month.
+                </template>
+                <template v-else-if="isHome">Expand the factory here (Operations) or raise the price below.</template>
                 <template v-else-if="pos.transfer">
                     {{ homeName }} had no spare stock to send. Expand a factory, here or at home, or raise the price
                     below.

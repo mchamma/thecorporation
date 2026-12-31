@@ -1,0 +1,36 @@
+{
+    "lessons": [
+        {
+            "id": "speaking",
+            "name": "Public speaking",
+            "icon": "🎤",
+            "cost": 150000,
+            "months": 4,
+            "action": { "name": "Speak at a conference", "cost": 50000, "cooldownMonths": 12, "awareness": 0.04 }
+        },
+        {
+            "id": "executive",
+            "name": "Executive training",
+            "icon": "🎓",
+            "cost": 250000,
+            "months": 6,
+            "action": { "name": "Meet the board", "cost": 0, "cooldownMonths": 12, "board": 8 }
+        },
+        {
+            "id": "media",
+            "name": "Media training",
+            "icon": "📰",
+            "cost": 200000,
+            "months": 4,
+            "action": { "name": "Give a press interview", "cost": 25000, "cooldownMonths": 12, "scrutiny": 6 }
+        },
+        {
+            "id": "leadership",
+            "name": "Leadership coaching",
+            "icon": "🤝",
+            "cost": 200000,
+            "months": 5,
+            "action": { "name": "Hold a town hall", "cost": 25000, "cooldownMonths": 9, "loyalty": 10 }
+        }
+    ]
+}

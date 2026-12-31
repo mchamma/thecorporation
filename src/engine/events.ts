@@ -4,6 +4,7 @@ import { presentMarkets } from './market';
 import { resolveOfficerDecision } from './officers';
 import { nextRandom, pick } from './random';
 import { resolveCase } from './scrutiny';
+import { supportNeed, teamKey, teamSize } from './staff';
 import { lvl } from './tracks';
 import type { Company, GameEvent, GameState } from './types';
 
@@ -22,6 +23,33 @@ const WEIGHTS: [EventKind, number][] = [
     ['tradeshow', 2]
 ];
 
+/**
+ * How likely a product defect is next to the base rate, and why: a newly launched generation and a
+ * short-staffed Engineering team raise it, Product design lowers it.
+ */
+export function recallRisk(company: Company): { mult: number; reasons: string[] } {
+    const R = RULES.recall;
+    const reasons: string[] = [];
+    let mult = 1;
+    const age = Math.round(company.product.ageMonths);
+    if (company.product.generation > 1 && company.product.ageMonths < R.launchMonths) {
+        mult *= R.launchMult;
+        reasons.push(`generation ${company.product.generation} launched ${age} ${age === 1 ? 'month' : 'months'} ago`);
+    }
+    if (company.product.rushed && company.product.ageMonths < R.launchMonths) {
+        mult *= R.rushedMult;
+        reasons.push('the launch was rushed by a consulting firm');
+    }
+    const key = teamKey('product');
+    if (teamSize(company, key) < supportNeed(company, key)) {
+        mult *= R.shortStaffedMult;
+        reasons.push('Engineering is short-staffed');
+    }
+    const design = lvl(company, 'design');
+    mult *= Math.max(0, 1 - R.cutPerDesignLevel * design);
+    return { mult, reasons };
+}
+
 function money(n: number): string {
     return n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${Math.round(n / 1000)}k`;
 }
@@ -29,10 +57,12 @@ function money(n: number): string {
 export function rollEvent(state: GameState, player: Company, events: GameEvent[]): void {
     if (state.month < 4 || state.pending || nextRandom(state) > RULES.eventChance) return;
 
-    const totalWeight = WEIGHTS.reduce((s, w) => s + w[1], 0);
+    const risk = recallRisk(player);
+    const weights = WEIGHTS.map(([k, w]): [EventKind, number] => [k, k === 'recall' ? w * risk.mult : w]);
+    const totalWeight = weights.reduce((s, w) => s + w[1], 0);
     let r = nextRandom(state) * totalWeight;
     let kind: EventKind = 'boom';
-    for (const [k, w] of WEIGHTS) {
+    for (const [k, w] of weights) {
         r -= w;
         if (r <= 0) {
             kind = k;
@@ -147,7 +177,7 @@ export function rollEvent(state: GameState, player: Company, events: GameEvent[]
             state.pending = {
                 id: 'recall',
                 title: 'Battery defect reports',
-                text: 'Customers report overheating batteries in a recent production batch. How do you respond?',
+                text: `Customers report overheating batteries in a recent production batch.${risk.reasons.length ? ` It was likelier because ${risk.reasons.join(' and ')}.` : ''} How do you respond?`,
                 amount,
                 options: [
                     {
@@ -206,7 +236,7 @@ export function rollEvent(state: GameState, player: Company, events: GameEvent[]
 export function resolveDecision(state: GameState, player: Company, option: number): string | null {
     const d = state.pending;
     if (!d) return 'Nothing to decide';
-    if (d.id === 'verdict') {
+    if (d.id === 'verdict' || d.id === 'milestone') {
         // Already in the news: the pop-up only made sure it was seen.
         state.pending = null;
         return null;

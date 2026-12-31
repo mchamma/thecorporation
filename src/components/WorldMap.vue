@@ -83,14 +83,16 @@ function valueText(id: string): string {
             return pos.present ? pct(effectiveAwareness(p, id)) : '';
         case 'profit':
             return pos.present ? money(pos.profit) : '';
-        case 'competition': {
-            const top = leader(id);
-            return top ? pct(top.markets[id].share) : '';
-        }
+        // Every company's share is listed under the name instead.
+        case 'competition':
+            return '';
         case 'supply':
             return pos.present ? supplyText(id) : '';
     }
 }
+
+/** The letter on the company's badge: the first letter or digit of its name. */
+const initial = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? 'C').toUpperCase();
 
 function update() {
     const s = game.state;
@@ -113,12 +115,22 @@ function update() {
             } else color = ramp(pos.profit < 0 ? LOSS : GAIN, Math.abs(pos.profit) / profitScale.value);
         }
         colors[c.id] = color;
-        const star = c.id === p.homeId ? '★ ' : '';
         const value = valueText(c.id);
+        // Rivals view: every company selling here, biggest first, as a dot in its colour and its share.
+        const shares =
+            game.mapMode === 'competition'
+                ? s.companies
+                      .filter((k) => k.markets[c.id].share > 0)
+                      .sort((a, b) => b.markets[c.id].share - a.markets[c.id].share)
+                      .map((k) => ({ color: k.color, text: pct(k.markets[c.id].share) }))
+                : [];
         labels[c.id] = {
-            short: `${star}${c.code}`,
-            long: value ? `${star}${c.code} ${value}` : `${star}${c.code}`,
-            pinned: pos.present
+            short: c.code,
+            long: value ? `${c.code} ${value}` : c.code,
+            // Headquarters: the company's own mark before the name.
+            logo: c.id === p.homeId ? { color: p.color, letter: initial(p.name) } : undefined,
+            pinned: pos.present || shares.length > 0,
+            shares
         };
     }
     renderer.setColors(colors);

@@ -1,5 +1,5 @@
 import { hireCost, salaryOf, supportNeed, teamKeys, totalPayroll } from '../engine/staff';
-import { DEPT_IDS, freeCash } from '../engine/budget';
+import { FUND_IDS, freeCash } from '../engine/budget';
 import { RULES } from '../industries/consumer-electronics';
 import { COUNTRIES } from '../data/countries';
 import {
@@ -15,7 +15,7 @@ import { getPlayer } from '../engine/scoring';
 import { teamFor, trainCost } from '../engine/staff';
 import { isRegional } from '../engine/tracks';
 import { applyCommand, createGame, tick } from '../engine/simulation';
-import { idleCash, ipoChecks } from '../engine/stock';
+import { equityBlocker, idleCash, ipoChecks } from '../engine/stock';
 import type { GameState, InitiativeEffect } from '../engine/types';
 
 const TRACK_ORDER: InitiativeEffect[] = [
@@ -33,13 +33,15 @@ const TRACK_ORDER: InitiativeEffect[] = [
     'hubs',
     'emerging_ops',
     'automation',
+    'os',
     'ecosystem',
     'legal',
     'supply'
 ];
 
 /** A simple expansion-minded CEO used for headless balance runs. */
-export function botTurn(state: GameState, reserve = 600_000): GameState {
+/** `sellShares`: also raise equity when cash runs short, which is what a small home region needs to survive. */
+export function botTurn(state: GameState, reserve = 600_000, sellShares = false): GameState {
     let s = state;
     const attempt = (defId: InitiativeEffect, countryId?: string): boolean => {
         // Hire when the team is too small to do the work in its planned time: as many as the job
@@ -85,12 +87,15 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
     };
 
     if (s.pending) s = applyCommand(s, { type: 'resolveDecision', option: 0 }).state;
+    // Cases on the Legal docket are contested, as the pop-up ones are.
+    for (const c of getPlayer(s).claims ?? [])
+        s = applyCommand(s, { type: 'answerClaim', uid: c.uid, settle: false }).state;
     if (s.budgetDue) {
-        const shares = { growth: 0.4, product: 0.15, operations: 0.3, governance: 0.1 };
+        const shares = { growth: 0.4, product: 0.15, operations: 0.3, legal: 0.07, governance: 0.03 };
         s = applyCommand(s, { type: 'setBudgets', shares }).state;
     }
     // Fill every empty chief officer's seat: the experienced candidate, or the cheaper one if the fund is short.
-    for (const dept of DEPT_IDS) {
+    for (const dept of FUND_IDS) {
         if (getPlayer(s).officers[dept]) continue;
         for (const index of [1, 0]) {
             const r = applyCommand(s, { type: 'hireOfficer', dept, index });
@@ -108,13 +113,13 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
     if (idle >= 1_000_000) s = applyCommand(s, { type: 'payDividend', amount: idle }).state;
 
     // Until sales fill the funds, keep each department topped up from cash nobody else has a claim on.
-    for (const d of DEPT_IDS) {
+    for (const d of FUND_IDS) {
         const now = getPlayer(s);
         if (now.funds[d] < 400_000 && freeCash(now) >= reserve + 400_000)
             s = applyCommand(s, { type: 'moveFunds', dept: d, amount: 400_000 }).state;
     }
 
-    // Keep every team big enough for what it has built: a team left short loses its levels.
+    // Keep every team big enough for what it has built: a team left short is covered by consultants at three times the price.
     for (const key of teamKeys(getPlayer(s))) {
         const now = getPlayer(s);
         const gap = supportNeed(now, key) - (now.staff[key] ?? 0);
@@ -123,6 +128,9 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
             if (r.ok) s = r.state;
         }
     }
+
+    if (sellShares && getPlayer(s).cash < 1_500_000 && !equityBlocker(s, 0.1))
+        s = applyCommand(s, { type: 'raiseEquity', size: 0.1 }).state;
 
     const p = getPlayer(s);
     // Capacity: run more shifts first, then add lines, then build another factory. Home ships to
@@ -165,8 +173,8 @@ export function botTurn(state: GameState, reserve = 600_000): GameState {
 
 export function runBot(seed: number, homeId = 'na', active = true): GameState {
     let s = createGame({ seed, homeId });
-    // There is no time limit any more, so stop a game that never resolves.
-    while (s.status === 'playing' && s.month < 480) {
+    // The game has no ending but being fired or going under: a run stops at the first share price milestone.
+    while (s.status === 'playing' && s.month < 480 && !s.stock.milestones) {
         if (active) s = botTurn(s);
         s = tick(s).state;
     }

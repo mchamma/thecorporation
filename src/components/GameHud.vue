@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { MOODS, moodIndex } from '../engine/board';
+import { actionsReady } from '../engine/ceo';
 import { shareStanding } from '../engine/scoring';
+import { expectedPrice } from '../engine/stock';
 import { BAND_NAMES, SCRUTINY_KINDS } from '../engine/scrutiny';
 import { musicOn, toggleMusic } from '../services/music';
 import { scrutinyBand } from '../engine/tracks';
-import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { dateLabel, money, pct } from '../utils/format';
+import OfficerAvatar from './OfficerAvatar.vue';
 
 const game = useGameStore();
 const p = computed(() => game.player!);
@@ -23,7 +25,22 @@ const elapsed = computed(() => {
     const m = game.state!.month;
     return `Year ${Math.floor(m / 12) + 1} · month ${(m % 12) + 1}`;
 });
+/** Learned CEO actions waiting to be used. */
+const ready = computed(() => actionsReady(game.state!, p.value));
 const standing = computed(() => shareStanding(game.state!));
+/** The share price the board expects by now, and how the real one compares: the gap drives its mood. */
+const expected = computed(() => {
+    const want = expectedPrice(game.state!);
+    const ratio = o.value.price / want;
+    return {
+        text: want < 100 ? want.toFixed(2) : Math.round(want).toLocaleString('en-US'),
+        tone: ratio >= 1 ? 'good' : ratio >= 0.5 ? 'warn' : 'bad',
+        note:
+            ratio >= 1
+                ? `${Math.round((ratio - 1) * 100)}% ahead of what the board expects by now`
+                : `${Math.round((1 - ratio) * 100)}% behind what the board expects by now`
+    };
+});
 const SPEEDS = [
     { v: 0, label: '⏸', aria: 'Pause' },
     { v: 1, label: '1×', aria: 'Normal speed' },
@@ -35,6 +52,15 @@ const SPEEDS = [
 <template>
     <header class="hud">
         <div class="hud-kpis">
+            <button class="kpi ceo-kpi" title="Open your CEO profile" @click="game.panel = 'ceo'">
+                <OfficerAvatar :name="p.ceo?.trim() || 'The CEO'" :region="p.homeId" />
+                <span>
+                    <label
+                        >CEO<template v-if="ready"> · {{ ready }} ready</template> ›</label
+                    >
+                    <b>{{ p.ceo?.trim() || 'You' }}</b>
+                </span>
+            </button>
             <div class="kpi date">
                 <label>{{ elapsed }}</label>
                 <b>{{ dateLabel(game.state!.month) }}</b>
@@ -67,16 +93,16 @@ const SPEEDS = [
             <button
                 class="kpi goal stock-kpi"
                 :class="{ met: o.priceMet }"
-                :title="
-                    o.listed
-                        ? 'Listed share price. Open the dashboard.'
-                        : 'Private valuation per share. Open the dashboard.'
-                "
+                :title="`${o.listed ? 'Listed share price' : 'Private valuation per share'}: ${expected.note}. The next milestone is $${o.goal.toLocaleString('en-US')}. Open the dashboard.`"
                 @click="game.panel = 'report'"
             >
-                <label>Share price {{ o.priceMet ? '✓' : '' }} · {{ o.listed ? 'listed' : 'private' }}</label>
-                <b
-                    >${{ o.price.toFixed(2) }} <small>/ ${{ RULES.stock.target }}</small></b
+                <label
+                    >Share price {{ o.priceMet ? '✓' : '' }} · {{ o.listed ? 'listed' : 'private' }} · next ${{
+                        o.goal.toLocaleString('en-US')
+                    }}</label
+                >
+                <b :class="'tone-' + expected.tone"
+                    >${{ o.price.toFixed(2) }} <small>/ ${{ expected.text }} expected</small></b
                 >
             </button>
             <button

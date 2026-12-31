@@ -1,3 +1,4 @@
+import CEO from '../rules/ceo.json';
 import GAME from '../rules/game.json';
 import OFFICERS from '../rules/officers.json';
 import STAFF from '../rules/staff.json';
@@ -81,8 +82,30 @@ export const RULES = {
         directSpeed: 0.25,
         appealStrong: 5,
         appealWeak: 2,
+        /**
+         * Each Operating system level makes the phone age this much more slowly once it is past its peak
+         * (osAgeingFrom months): software updates keep an older phone fresh.
+         */
+        osAgeing: 0.1,
+        osAgeingFrom: 24,
+        /** Each Product design level makes the phone age this much more slowly, from launch: better hardware dates less quickly. */
+        designAgeing: 0.05,
+        /**
+         * Finishing a Product design level is a hardware refresh: it takes this many months off the
+         * phone's age, but never below the age at which a phone reaches its peak.
+         */
+        designRefresh: 4,
+        designRefreshFloor: 6,
         loyalty: 0.06,
-        premiumTolerance: 0.05,
+        /**
+         * The phone's class, from its Product design and Performance levels added together: the name of
+         * each class, the levels it needs, and how far above the reference price its buyers will go.
+         */
+        phoneClass: {
+            names: ['Essential', 'Signature', 'Flagship'],
+            needs: [0, 2, 4],
+            tolerance: [0, 0.03, 0.06]
+        },
         costEngineering: 0.06,
         emergingSaving: 0.07,
         hubSaving: 0.1,
@@ -112,9 +135,19 @@ export const RULES = {
     baseCreditLimit: 3_000_000,
     creditRevenueMultiple: 5,
     loanStep: 1_000_000,
+    /**
+     * Long-term debt and equity. A term loan is cheaper than the credit line but is repaid on a fixed
+     * schedule and cannot be paid off early. New shares are sold below the current price, and not often.
+     */
+    financing: {
+        term: { years: 5, rateDiscount: 0.03, minRate: 0.04, limitMultiple: 1, auditLevel: 1 },
+        equity: { sizes: [0.05, 0.1, 0.2], discount: 0.1, gapMonths: 12, boardPerTenth: 3 }
+    },
 
     /** Department budgets: each department's default share of gross margin, paid into its fund monthly. */
-    defaultBudgetShares: { growth: 0.3, product: 0.1, operations: 0.12, governance: 0.05 },
+    defaultBudgetShares: { growth: 0.3, product: 0.1, operations: 0.12, legal: 0.04, governance: 0.02 },
+    /** Loading an older save: the part of the shared Governance fund that becomes the Legal fund. */
+    legacyLegalSplit: 0.7,
     maxBudgetShare: 0.5,
 
     /** Scrutiny meters (0-100): bands, how fast they move, what drives them and what a fine costs. */
@@ -140,6 +173,10 @@ export const RULES = {
         fightSwing: 10,
         /** Months a contested case takes to reach a ruling. */
         caseMonths: 6,
+        /** An ordinary case waits on the Legal docket this many months for an answer, then is settled. */
+        answerMonths: 3,
+        /** A case stops the game only when settling it would take at least this share of cash on hand. */
+        majorCaseCash: 0.33,
         /** Regulators act region by region: months before the same region can bring another case. */
         regionCaseGap: 12,
         fineChance: 0.004,
@@ -166,7 +203,8 @@ export const RULES = {
         hireCost: STAFF.hireCostPerPerson,
         severanceMonths: STAFF.severanceMonths,
         layoffBoard: STAFF.layoffBoardPenalty,
-        maxParallel: STAFF.maxParallelProjects
+        maxParallel: STAFF.maxParallelProjects,
+        skillSpeed: STAFF.skillSpeed
     },
 
     /**
@@ -187,7 +225,12 @@ export const RULES = {
         /** Share price against steady compound growth to the target: points per 100% ahead or behind, and the caps. */
         priceWeight: 35,
         ahead: 20,
-        behind: 35,
+        /**
+         * Behind the expected price: points lost each time the price halves against it, and the most that
+         * can cost. Half of what was expected is one halving; a twentieth is more than four.
+         */
+        perHalving: 12,
+        behind: 70,
         /** A falling share price: full penalty once it has lost fallFull over six months. */
         fall: 15,
         fallFull: 0.3,
@@ -196,6 +239,8 @@ export const RULES = {
         scrutinyPerBand: 10,
         debt: 15,
         fireMonths: 6,
+        /** Months off the firing clock for each month the board is not furious: a brief recovery buys little. */
+        forgiveness: 1,
         /** A young company: the board's displeasure over losses and the share price builds up over these months. */
         graceMonths: GAME.start.boardGraceMonths
     },
@@ -226,7 +271,11 @@ export const RULES = {
         shares: GAME.start.shares,
         startPrice: GAME.start.sharePrice,
         minPrice: GAME.end.sharePriceFloor,
-        /** Win: listed, and the price at or above the target for holdMonths in a row. */
+        /**
+         * Milestones: listed, and the price at or above the next one for holdMonths in a row. The game goes
+         * on after each; `target` is the first, and past the last listed one they keep doubling.
+         */
+        milestones: [100, 250, 500, 1000, 2500, 5000, 10000],
         target: 100,
         holdMonths: 3,
         /** Share of the gap to fair value closed each month, and the monthly wobble of a listed stock. */
@@ -245,7 +294,31 @@ export const RULES = {
         dividend: { idleMonths: 3, minIdle: 5_000_000, boardBonus: 10 }
     },
 
-    eventChance: 0.1
+    eventChance: 0.1,
+    /**
+     * Product recalls: how much likelier a defect is in the months after a new generation launches and
+     * while Engineering is too small for what it has built, and how much each Product design level cuts it.
+     */
+    recall: {
+        launchMonths: 6,
+        launchMult: 3,
+        shortStaffedMult: 2,
+        cutPerDesignLevel: 0.25,
+        /** A generation finished by a consulting firm: recalls are this much likelier for the launch months. */
+        rushedMult: 2
+    },
+    /**
+     * A consulting firm, hired once for one running action: the time left is multiplied by `speed`. The
+     * fee is `costShare` of the action's price for the part of the whole job the firm takes over, so
+     * halving a job that has just started costs 40% of its price and one that is nearly done far less.
+     */
+    firm: {
+        speed: 0.5,
+        costShare: 0.8
+    },
+
+    /** What the CEO can learn and then do in person. See src/rules/ceo.json. */
+    ceo: CEO
 } as const;
 
 /**

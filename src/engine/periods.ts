@@ -1,7 +1,7 @@
 import { RULES } from '../industries/consumer-electronics';
 import type { HistoryPoint } from './types';
 
-const START_YEAR = 2030;
+const START_YEAR = 2020;
 
 /** The player's results over a run of months. */
 export interface PeriodSummary {

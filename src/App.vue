@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import BudgetDialog from './components/BudgetDialog.vue';
+import CeoDialog from './components/CeoDialog.vue';
+import FirmDialog from './components/FirmDialog.vue';
 import CountryPanel from './components/CountryPanel.vue';
 import DepartmentPanel from './components/DepartmentPanel.vue';
 import EventDialog from './components/EventDialog.vue';
@@ -20,6 +22,7 @@ import { dateLabel } from './utils/format';
 
 const game = useGameStore();
 const name = ref('');
+const ceo = ref('');
 const hq = ref(HOME_OPTIONS[0].countries[0]);
 const homeRegion = computed(() => HOME_OPTIONS.find((h) => h.countries.includes(hq.value)) ?? HOME_OPTIONS[0]);
 
@@ -53,9 +56,15 @@ const trainings = computed(() => {
 const alerts = computed(() => (game.state && game.player ? alertsOf(game.state, game.player) : []));
 function openAlert(a: Alert) {
     const d = DEPTS.find((x) => x.id === a.panel);
-    if (d) game.openDept(d.id, a.region ?? game.player!.homeId);
+    if (d) game.openDept(d.id, a.region ?? game.player!.homeId, a.focus);
     else game.panel = a.panel;
 }
+/** Tapping a running action opens the offer to bring a consulting firm in on it. */
+function openProject(a: (typeof active.value)[number]) {
+    game.firmUid = a.uid;
+}
+/** Cases waiting for an answer in Legal. */
+const claimCount = computed(() => game.player?.claims?.length ?? 0);
 const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
 /** Name of a running project; tracks show the level being built. */
 function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: string }): string {
@@ -66,7 +75,7 @@ function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: stri
 }
 /**
  * The region the department menus act on: the one selected on the map if you sell there, else home.
- * Product is company-wide and run from headquarters, so its menu is hidden while another region is selected.
+ * Engineering is company-wide and run from headquarters, so its menu is hidden while another region is selected.
  */
 const menuRegion = computed(() => {
     const p = game.player;
@@ -77,7 +86,9 @@ const menuDepts = computed(() => {
     const away = !!game.selectedCountryId && game.selectedCountryId !== game.player?.homeId;
     return DEPTS.filter((d) => d.id !== 'product' || !away);
 });
-const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
+/** Governance has two screens: Legal (the department's own entry) and Finance. */
+const finance = computed(() => game.panel === 'finance');
+const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d.id === game.panel)?.id ?? null)));
 </script>
 
 <template>
@@ -94,7 +105,7 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                 <li>Take it public on the stock exchange once it qualifies</li>
                 <li>
                     Hold the share price at <b>${{ RULES.stock.target }}</b> or more for
-                    <b>{{ RULES.stock.holdMonths }}</b> months
+                    <b>{{ RULES.stock.holdMonths }}</b> months, then keep going: $250, $500 and beyond
                 </li>
                 <li>
                     There is no deadline, but you start with nothing sold and ${{ (RULES.startCash / 1e6).toFixed(0) }}M
@@ -105,6 +116,10 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                     {{ Math.round(RULES.end.rivalShareOfSales * 100) }}% of all phones sold
                 </li>
             </ul>
+            <label>
+                Your name
+                <input v-model="ceo" maxlength="24" placeholder="Chief Executive Officer" autocomplete="name" />
+            </label>
             <label>
                 Company name
                 <input v-model="name" maxlength="24" placeholder="Your Corporation" />
@@ -119,7 +134,9 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
             </label>
             <p class="muted small">Your home market is the whole region: {{ homeRegion.label }}.</p>
             <div class="row">
-                <button class="btn primary big" @click="game.newGame(homeRegion.id, name, hq)">Start new game</button>
+                <button class="btn primary big" @click="game.newGame(homeRegion.id, name, hq, ceo)">
+                    Start new game
+                </button>
                 <button v-if="game.hasSave" class="btn big" @click="game.continueGame()">Continue</button>
             </div>
             <p class="muted small">
@@ -140,8 +157,18 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                 @click="game.openDept(d.id, menuRegion)"
             >
                 <span class="ico">{{ d.icon }}</span>
-                <span class="lbl">{{ d.name }}</span>
-                <span v-if="deptCount(d.id)" class="badge">{{ deptCount(d.id) }}</span>
+                <span class="lbl">{{ d.id === 'governance' ? 'Legal' : d.name }}</span>
+                <span
+                    v-if="d.id === 'governance' && claimCount"
+                    class="badge alert"
+                    :aria-label="`${claimCount} cases to answer`"
+                    >⚖ {{ claimCount }}</span
+                >
+                <span v-else-if="deptCount(d.id)" class="badge">{{ deptCount(d.id) }}</span>
+            </button>
+            <button :class="{ on: finance }" @click="game.panel = 'finance'">
+                <span class="ico">🏦</span>
+                <span class="lbl">Finance</span>
             </button>
         </nav>
 
@@ -157,14 +184,14 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
                     <span class="when">{{ w.note }}</span>
                     <span class="progress"><i :style="{ width: w.progress * 100 + '%' }"></i></span>
                 </button>
-                <div v-for="a in active" :key="a.uid" class="proj">
+                <button v-for="a in active" :key="a.uid" class="proj tap" @click="openProject(a)">
                     <span class="grow">
-                        {{ projectName(a) }}
+                        {{ projectName(a) }}<template v-if="a.firm"> 🏢</template>
                         <template v-if="a.countryId"> · {{ COUNTRY_BY_ID[a.countryId].code }}</template>
                     </span>
                     <span class="muted">{{ eta(a) }}</span>
                     <span class="progress"><i :style="{ width: (1 - a.work / a.total) * 100 + '%' }"></i></span>
-                </div>
+                </button>
                 <div v-for="t in trainings" :key="t.key" class="proj" :title="`Training to ${t.to}`">
                     <span class="grow">
                         🎓 {{ t.name }}
@@ -177,12 +204,14 @@ const dept = computed(() => DEPTS.find((d) => d.id === game.panel)?.id ?? null);
         </section>
 
         <CountryPanel />
-        <DepartmentPanel v-if="dept" :dept="dept" />
+        <DepartmentPanel v-if="dept" :dept="dept" :finance="finance" />
         <BudgetDialog v-if="game.state.status === 'playing' && (game.state.budgetDue || game.panel === 'budget')" />
         <EventDialog />
         <WarningDialog />
         <FinancePanel v-if="game.panel === 'report'" />
         <ShareDialog v-if="game.panel === 'share'" />
+        <CeoDialog v-if="game.panel === 'ceo'" />
+        <FirmDialog v-if="game.firmUid !== null" />
 
         <div v-if="game.panel === 'news'" class="modal-back" @click.self="game.panel = null">
             <div class="modal" role="dialog" aria-label="News">

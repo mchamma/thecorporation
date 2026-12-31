@@ -12,7 +12,8 @@
             "growth": 1200000,
             "product": 500000,
             "operations": 600000,
-            "governance": 300000
+            "legal": 250000,
+            "governance": 150000
         },
         "fundStep": 100000
     },

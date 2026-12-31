@@ -3,14 +3,20 @@ import { computed } from 'vue';
 import { INITIATIVE_BY_ID } from '../data/initiatives';
 import {
     capacityAddition,
+    firmBlocker,
+    firmOffer,
+    projectCrew,
     initiativeBlocker,
     initiativeCost,
     initiativeDuration,
-    timesCompleted
+    timesCompleted,
+    firmName
 } from '../engine/initiatives';
 import { loanOffer } from '../engine/finance';
 import type { InitiativeEffect } from '../engine/types';
-import { projectEta } from '../engine/staff';
+import { projectEta, teamFor, teamProjects, teamSize } from '../engine/staff';
+import { COUNTRY_BY_ID } from '../data/countries';
+import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { money, num, pct } from '../utils/format';
 
@@ -20,6 +26,7 @@ const game = useGameStore();
 const def = computed(() => INITIATIVE_BY_ID[props.defId]);
 const target = computed(() => (def.value.scope === 'country' ? props.countryId : undefined));
 const active = computed(() => game.player?.active.find((a) => a.defId === props.defId && a.countryId === target.value));
+const firm = computed(() => (game.player && active.value ? firmName(game.player, active.value) : 'a firm'));
 const cost = computed(() => (game.player ? initiativeCost(game.player, props.defId, target.value) : 0));
 const blocker = computed(() => (game.player ? initiativeBlocker(game.player, props.defId, target.value) : ''));
 const months = computed(() =>
@@ -37,6 +44,30 @@ const done = computed(() => (game.player ? timesCompleted(game.player, props.def
 const extra = computed(() =>
     props.defId === 'capacity' && game.player ? `+${num(capacityAddition(game.player))} units/mo` : ''
 );
+
+/** A running action can be handed to a consulting firm once. */
+const offer = computed(() => (game.player && active.value ? firmOffer(game.player, active.value) : null));
+const firmWhy = computed(() => (game.player && active.value ? firmBlocker(game.player, active.value) : null));
+function rush() {
+    if (active.value) game.command({ type: 'hireFirm', uid: active.value.uid });
+}
+
+/**
+ * Who does the work. A market entry is run by the home region's Marketing team: its people set the
+ * pace, and the entry takes one of the team's project slots while it runs.
+ */
+const crew = computed(() => {
+    const p = game.player;
+    if (!p || props.defId !== 'entry') return null;
+    const key = teamFor(p, props.defId, target.value);
+    return {
+        home: COUNTRY_BY_ID[p.homeId].name,
+        size: teamSize(p, key),
+        full: projectCrew(p, props.defId, target.value),
+        running: teamProjects(p, key).length,
+        slots: RULES.staff.maxParallel
+    };
+});
 
 function start() {
     game.command({ type: 'startInitiative', defId: props.defId, countryId: target.value });
@@ -61,10 +92,19 @@ function borrowAndStart() {
                 <span v-if="done" class="chip">×{{ done }}</span>
             </div>
             <div class="init-desc">{{ def.desc }} {{ extra }}</div>
+            <div v-if="crew && !active" class="init-meta">
+                Run by your {{ crew.home }} Marketing team and paid from the Marketing fund: {{ crew.size }}
+                {{ crew.size === 1 ? 'person' : 'people' }} there now, {{ crew.full }} for full speed. It is running
+                {{ crew.running }} of the {{ crew.slots }} projects it can handle at once.
+            </div>
             <div v-if="active" class="progress" :aria-label="timeLeft">
                 <i :style="{ width: (1 - active.work / active.total) * 100 + '%' }"></i>
             </div>
-            <div v-if="active" class="init-meta">In progress — {{ timeLeft }}</div>
+            <div v-if="active" class="init-meta">
+                In progress — {{ timeLeft }}
+                <template v-if="active.firm"> · 🏢 {{ firm }} is on this</template>
+                <span v-else-if="offer && firmWhy" class="why">· {{ firmWhy }}</span>
+            </div>
             <div v-else class="init-meta">
                 {{ money(cost) }} · {{ pace }}
                 <span v-if="blocker" class="why">· {{ blocker }}</span>
@@ -78,6 +118,15 @@ function borrowAndStart() {
         >
             Borrow {{ money(loan.amount) }} and start
             <small>{{ pct(loan.rate, 1) }} a year · {{ money(loan.monthly) }}/mo</small>
+        </button>
+        <button
+            v-else-if="active && offer"
+            class="btn two-line"
+            :disabled="!!firmWhy || game.state?.status !== 'playing'"
+            @click="rush"
+        >
+            Bring in {{ firm }}
+            <small>{{ offer.from }} → {{ offer.to }} mo · {{ money(offer.fee) }}</small>
         </button>
         <button
             v-else-if="!active"

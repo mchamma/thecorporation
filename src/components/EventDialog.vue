@@ -2,7 +2,6 @@
 import { computed } from 'vue';
 import { officerOf, ROLES } from '../engine/officers';
 import { finalScore } from '../engine/scoring';
-import { RULES } from '../industries/consumer-electronics';
 import { useGameStore } from '../stores/game';
 import { money, pct } from '../utils/format';
 import OfficerAvatar from './OfficerAvatar.vue';
@@ -60,8 +59,8 @@ const o = computed(() => game.objectives!);
                 <b>{{ opt.label }}</b>
                 <span>{{ opt.desc }}</span>
             </button>
-            <p v-if="pending.id !== 'verdict'" class="muted small">
-                Time is paused until you decide. Target: a ${{ RULES.stock.target }} share price.
+            <p v-if="pending.id !== 'verdict' && pending.id !== 'milestone'" class="muted small">
+                Time is paused until you decide. Next milestone: a ${{ o.goal.toLocaleString('en-US') }} share price.
             </p>
         </div>
     </div>

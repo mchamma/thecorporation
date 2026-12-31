@@ -156,9 +156,25 @@ export function trackAppeal(company: Company, country: CountryDef): number {
     );
 }
 
+/** The phone's class (0 Essential, 1 Signature, 2 Flagship): how much hardware work is in the phone on sale. */
+export function phoneClass(company: Company): number {
+    const built = lvl(company, 'design') + lvl(company, 'performance');
+    return T.phoneClass.needs.reduce<number>((best, need, i) => (built >= need ? i : best), 0);
+}
+
 /** Ecosystem lock-in: a stronger pull in markets the company has sold in for a year or more. */
 export function loyaltyMult(company: Company, monthsPresent: number): number {
     return monthsPresent >= 12 ? 1 + T.loyalty * lvl(company, 'ecosystem') : 1;
+}
+
+/**
+ * How much the phone ages in a month. A platform-minded CTO slows it throughout; the operating system
+ * slows it once the phone is past its peak, so it does not hold back a new phone's first months.
+ */
+export function ageingRate(company: Company): number {
+    const os = company.product.ageMonths >= T.osAgeingFrom ? 1 - T.osAgeing * lvl(company, 'os') : 1;
+    const design = 1 - T.designAgeing * lvl(company, 'design');
+    return (1 - boost(company, 'platform')) * os * design;
 }
 
 // --- Operations ---
@@ -224,7 +240,10 @@ export function interestBreakdown(company: Company, month: number): string {
 
 /** Share of what customers owe that is collected each month. */
 export function collectionRate(company: Company): number {
-    return Math.min(0.95, company.collectionRate + (lvl(company, 'audit') >= 2 ? T.auditCollection : 0));
+    return Math.min(
+        0.95,
+        company.collectionRate + (lvl(company, 'audit') >= 2 ? T.auditCollection : 0) + boost(company, 'collector')
+    );
 }
 
 export function creditMult(company: Company): number {

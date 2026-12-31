@@ -7,11 +7,10 @@ import {
     adCeilingBonus,
     adUpkeepPerUnit,
     awarenessSpeedMult,
-    hasCombo,
+    phoneClass,
     lvlIn,
     regionCostFactor,
     scrutinyBand,
-    isWealthy,
     loyaltyMult,
     reachBonus,
     reachSpeedMult,
@@ -75,11 +74,9 @@ export function effectiveReach(company: Company, countryId: string): number {
 
 /** How far above the reference price buyers here will go. */
 export function priceTolerance(company: Company, countryId: string): number {
-    const premium =
-        hasCombo(company, 'premium', countryId) && isWealthy(COUNTRY_BY_ID[countryId])
-            ? RULES.tracks.premiumTolerance
-            : 0;
-    return 1 + premium;
+    // A better class of phone holds a higher price, in every market.
+    void countryId;
+    return 1 + RULES.tracks.phoneClass.tolerance[phoneClass(company)];
 }
 
 /** Product appeal as buyers in one market see it: lifecycle and the Product tracks. */

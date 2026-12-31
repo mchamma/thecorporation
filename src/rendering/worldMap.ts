@@ -26,6 +26,28 @@ export interface CountryLabel {
     long: string;
     /** Always visible, even when zoomed out. */
     pinned: boolean;
+    /** A row of coloured dots with a figure each, shown under the label: who holds what here. */
+    shares?: { color: number; text: string }[];
+    /** The company's mark before the name: its initial on a badge in its colour. Marks its headquarters. */
+    logo?: { color: number; letter: string };
+}
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+/** Size of the company mark on the map, in screen pixels. */
+const LOGO = 18;
+
+/** The player's company mark: the first letter of the company's name on a rounded badge in its colour. */
+function drawLogo(box: Container, color: number, letter: string): void {
+    for (const old of box.removeChildren()) old.destroy();
+    const r = LOGO / 2;
+    const badge = new Graphics().roundRect(-r, -r, LOGO, LOGO, 5).fill(color).stroke({ width: 1.5, color: 0xffffff });
+    const text = new Text({
+        text: letter,
+        style: { fontFamily: FONT, fontSize: 12, fontWeight: '800', fill: 0xffffff },
+        resolution: 2
+    });
+    text.anchor.set(0.5);
+    box.addChild(badge, text);
 }
 
 function polygonsOf(f: CountryFeature): Position[][][] {
@@ -41,6 +63,12 @@ export class WorldMapRenderer {
     private fills = new Map<string, Graphics>();
     private labels = new Map<string, Text>();
     private labelData = new Map<string, CountryLabel>();
+    /** The share rows under the labels, and what each was last drawn from. */
+    private chips = new Map<string, Container>();
+    private chipKeys = new Map<string, string>();
+    /** The company's mark beside its home region's name. */
+    private logos = new Map<string, Container>();
+    private logoKeys = new Map<string, string>();
     private features: CountryFeature[] = [];
     private outlines = new Map<string, number[][]>();
     private projection: GeoProjection = geoNaturalEarth1();
@@ -192,7 +220,7 @@ export class WorldMapRenderer {
                 const label = new Text({
                     text: '',
                     style: {
-                        fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+                        fontFamily: FONT,
                         fontSize: 12,
                         fontWeight: '600',
                         fill: 0xffffff,
@@ -203,7 +231,14 @@ export class WorldMapRenderer {
                 label.anchor.set(0.5);
                 label.position.set(cx, cy);
                 this.labels.set(id, label);
-                this.labelLayer.addChild(label);
+                const chips = new Container();
+                chips.position.set(cx, cy);
+                this.chips.set(id, chips);
+                const logo = new Container();
+                logo.position.set(cx, cy);
+                logo.visible = false;
+                this.logos.set(id, logo);
+                this.labelLayer.addChild(label, chips, logo);
             }
         }
         this.world.addChild(fillLayer, borders);
@@ -244,6 +279,62 @@ export class WorldMapRenderer {
             if (text.text !== next) text.text = next;
             text.scale.set(inverse);
         }
+        for (const [id, logo] of this.logos) {
+            const mark = this.labelData.get(id)?.logo;
+            const text = this.labels.get(id);
+            logo.visible = !!mark && !!text?.visible;
+            if (!mark || !logo.visible || !text) continue;
+            const key = `${mark.color}:${mark.letter}`;
+            if (this.logoKeys.get(id) !== key) {
+                this.logoKeys.set(id, key);
+                drawLogo(logo, mark.color, mark.letter);
+            }
+            logo.scale.set(inverse);
+            // Just left of the name, which is centred on the region; the name makes room by sitting a little right.
+            const half = text.width / 2;
+            logo.x = text.x - half - inverse;
+            text.pivot.x = -LOGO / 2 - 3;
+        }
+        for (const [id, text] of this.labels) if (this.labelData.get(id)?.logo === undefined) text.pivot.x = 0;
+        for (const [id, box] of this.chips) {
+            const shares = this.labelData.get(id)?.shares ?? [];
+            const key = JSON.stringify(shares);
+            if (this.chipKeys.get(id) !== key) {
+                this.chipKeys.set(id, key);
+                this.drawChips(box, shares);
+            }
+            box.visible = shares.length > 0;
+            box.scale.set(inverse);
+        }
+    }
+
+    /** A dark pill under the label with a dot in each company's colour and its figure. */
+    private drawChips(box: Container, shares: { color: number; text: string }[]): void {
+        for (const old of box.removeChildren()) old.destroy();
+        if (!shares.length) return;
+        const row = new Container();
+        let x = 0;
+        for (const s of shares) {
+            // Ringed in white, so the leader's dot still shows on a region filled with its own colour.
+            const dot = new Graphics()
+                .circle(x + 5, 0, 5)
+                .fill(s.color)
+                .stroke({ width: 1.5, color: 0xffffff });
+            const text = new Text({
+                text: s.text,
+                style: { fontFamily: FONT, fontSize: 11, fontWeight: '600', fill: 0xffffff },
+                resolution: 2
+            });
+            text.anchor.set(0, 0.5);
+            text.position.set(x + 14, 0);
+            row.addChild(dot, text);
+            x += 14 + text.width + 10;
+        }
+        const width = x - 10;
+        const back = new Graphics().roundRect(-9, -11, width + 18, 22, 11).fill({ color: 0x0b1118, alpha: 0.85 });
+        row.addChildAt(back, 0);
+        row.position.set(-width / 2, 20);
+        box.addChild(row);
     }
 
     private drawSelection(): void {

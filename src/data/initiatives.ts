@@ -1,6 +1,6 @@
 import ACTIONS from '../rules/actions.json';
 import STAFF from '../rules/staff.json';
-import type { Dept, InitiativeDef, InitiativeEffect, TrackId } from '../engine/types';
+import type { Dept, InitiativeDef, InitiativeEffect, Seat, TrackId } from '../engine/types';
 
 const LEVEL_COST = [1, 1.8, 3];
 
@@ -115,8 +115,8 @@ export const INITIATIVES: InitiativeDef[] = [
         'design',
         'product',
         'Appeal',
-        'Engineering',
-        'Chips, cameras and displays. Each level adds 5 appeal in wealthy markets, 2 elsewhere.',
+        'Product design',
+        'Chips, cameras and displays. Each level adds 5 appeal in wealthy markets, 2 elsewhere, and makes the phone age 5% more slowly. Finishing a level also takes 4 months off its age.',
         450_000,
         [['Faster chip'], ['Pro camera system'], ['Flagship hardware']]
     ),
@@ -128,6 +128,19 @@ export const INITIATIVES: InitiativeDef[] = [
         'Battery, durability and value. Each level adds 5 appeal in emerging markets, 2 elsewhere.',
         450_000,
         [['Longer battery'], ['Rugged build'], ['Best value in class']]
+    ),
+    track(
+        'os',
+        'product',
+        'Platform',
+        'Operating system',
+        'The software every one of your phones runs. Updates keep an older phone fresh: each level makes the phone age 10% more slowly once it is two years old. It carries over to each new generation.',
+        500_000,
+        [
+            ['Custom interface', 'Your own look and features on top of a licensed system.'],
+            ['Own services', 'Your own cloud, payments and assistant, built into every phone.'],
+            ['Own operating system', 'A system you control from top to bottom, tuned to your hardware.']
+        ]
     ),
     track(
         'ecosystem',
@@ -291,7 +304,7 @@ export const INITIATIVE_BY_ID = Object.fromEntries(INITIATIVES.map((i) => [i.id,
 export const TRACKS = INITIATIVES.filter((i) => i.levels);
 
 export interface ComboDef {
-    id: 'viral' | 'premium' | 'lean';
+    id: 'viral' | 'lean';
     dept: Dept;
     name: string;
     desc: string;
@@ -311,16 +324,6 @@ export const COMBOS: ComboDef[] = [
         ]
     },
     {
-        id: 'premium',
-        dept: 'product',
-        name: 'Premium brand',
-        desc: 'Buyers in wealthy markets accept prices 5% higher.',
-        needs: [
-            ['design', 2],
-            ['retail', 2]
-        ]
-    },
-    {
         id: 'lean',
         dept: 'operations',
         name: 'Lean supply chain',
@@ -334,9 +337,38 @@ export const COMBOS: ComboDef[] = [
 
 export const DEPTS: { id: Dept; name: string; icon: string; blurb: string }[] = [
     { id: 'growth', name: 'Marketing', icon: '📣', blurb: 'Advertising and sales: how fast you spread, and where.' },
-    { id: 'product', name: 'Product', icon: '🔬', blurb: 'How well you convert and what price you can hold.' },
+    { id: 'product', name: 'Engineering', icon: '🔬', blurb: 'How well you convert and what price you can hold.' },
     { id: 'operations', name: 'Operations', icon: '🏭', blurb: 'What it costs to make, ship and run.' },
     { id: 'governance', name: 'Governance', icon: '⚖️', blurb: 'Compliance, legal and audit.' }
+];
+
+/** The funds the budget is split across: one per chief officer, so Legal and Finance are apart. */
+export const FUNDS: { id: Seat; name: string; icon: string; blurb: string }[] = [
+    {
+        id: 'growth',
+        name: 'Marketing',
+        icon: '📣',
+        blurb: 'Advertising, word of mouth and sales channels, and market entries. Also pays advertising upkeep every month.'
+    },
+    {
+        id: 'product',
+        name: 'Engineering',
+        icon: '🔬',
+        blurb: 'Product design, performance, the operating system, ecosystem and new phone generations.'
+    },
+    {
+        id: 'operations',
+        name: 'Operations',
+        icon: '🏭',
+        blurb: 'Cost engineering, hubs, automation, supply resilience and capacity.'
+    },
+    {
+        id: 'legal',
+        name: 'Legal',
+        icon: '⚖️',
+        blurb: 'Compliance and legal work, the legal teams in every region, and the CLO.'
+    },
+    { id: 'governance', name: 'Finance', icon: '🏦', blurb: 'Audit and the CFO.' }
 ];
 
 /** Icon shown on the department boards for each track (and capacity). */
@@ -349,6 +381,7 @@ export const TRACK_ICONS: Partial<Record<InitiativeEffect, string>> = {
     direct_store: '🛒',
     design: '⚙️',
     performance: '🔋',
+    os: '💿',
     ecosystem: '🔗',
     nextgen: '🚀',
     cost_engineering: '✂️',
@@ -374,6 +407,7 @@ export const LEVEL_ICONS: Partial<Record<InitiativeEffect, string[]>> = {
     direct_store: ['🛒', '🛍️', '⚡'],
     design: ['⚙️', '📷', '🏆'],
     performance: ['🔋', '💪', '💰'],
+    os: ['🪟', '☁️', '💿'],
     ecosystem: ['🧩', '👥', '📲'],
     nextgen: ['🚀', '✨', '🌟'],
     cost_engineering: ['✂️', '🔩', '📐'],

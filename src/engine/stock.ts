@@ -2,6 +2,9 @@ import { RULES } from '../industries/consumer-electronics';
 import { boost } from './officers';
 import { presentMarkets } from './market';
 import { nextRandom } from './random';
+import { getPlayer, nextMilestone } from './scoring';
+import EXPECT from '../rules/expectations.json';
+import { totalDebt } from './debt';
 import { lvl, scrutinyBand } from './tracks';
 import type { Company, GameEvent, GameState, HistoryPoint, ScrutinyKind } from './types';
 
@@ -44,7 +47,7 @@ export function companyValue(state: GameState, p: Company): number {
         annual(state.history, (h) => h.profit)
     );
     const revenue = annual(state.history, (h) => h.revenue);
-    return Math.max(0, profit * earningsMultiple(state, p) + revenue * K.revenueWeight + p.cash - p.debt);
+    return Math.max(0, profit * earningsMultiple(state, p) + revenue * K.revenueWeight + p.cash - totalDebt(p));
 }
 
 /** The price the stock is drifting toward. */
@@ -100,6 +103,51 @@ export function ipoChecks(state: GameState, p: Company): IpoCheck[] {
     ];
 }
 
+const E = RULES.financing.equity;
+
+/** What selling new shares worth this share of the company would bring in today. */
+export function equityOffer(state: GameState, size: number): { shares: number; price: number; proceeds: number } {
+    const shares = Math.round(state.stock.shares * size);
+    const price = state.stock.price * (1 - E.discount);
+    return { shares, price, proceeds: Math.floor((shares * price) / 10_000) * 10_000 };
+}
+
+/** Months until investors will look at another round. */
+export function equityWait(state: GameState): number {
+    const last = state.stock.lastRaise;
+    return last === undefined ? 0 : Math.max(0, last + E.gapMonths - state.month);
+}
+
+export function equityBlocker(state: GameState, size: number): string | null {
+    if (!(E.sizes as readonly number[]).includes(size)) return 'Not a round investors are offered';
+    const wait = equityWait(state);
+    if (wait > 0) return `Investors will not look at another round for ${wait} more ${wait === 1 ? 'month' : 'months'}`;
+    if (equityOffer(state, size).proceeds <= 0) return 'The company is not worth enough to raise money yet';
+    return null;
+}
+
+/**
+ * Sell new shares: to private investors before the listing, as a follow-on offering after it. The cash
+ * arrives at once; every existing share is now a smaller part of the company, and the board notices.
+ */
+export function raiseEquity(state: GameState, p: Company, size: number): string | null {
+    const blocker = equityBlocker(state, size);
+    if (blocker) return blocker;
+    const offer = equityOffer(state, size);
+    state.stock.shares += offer.shares;
+    state.stock.lastRaise = state.month;
+    p.cash += offer.proceeds;
+    p.monthFinancing += offer.proceeds;
+    state.board.sentiment = Math.max(0, state.board.sentiment - E.boardPerTenth * (size / 0.1));
+    state.log.push({
+        month: state.month,
+        kind: 'info',
+        title: state.stock.public ? 'Follow-on share offering' : 'Private funding round',
+        text: `Investors paid $${(offer.proceeds / 1e6).toFixed(2)}M for ${Math.round(size * 100)}% more shares at $${offer.price.toFixed(2)} each, ${Math.round(E.discount * 100)}% below the current price. Existing holders, the board included, now own a smaller part of the company.`
+    });
+    return null;
+}
+
 /** List the company: new shares are sold at the current price and the cash comes in. */
 export function launchIpo(state: GameState, p: Company, events?: GameEvent[]): string | null {
     if (state.stock.public) return 'Already listed';
@@ -118,7 +166,7 @@ export function launchIpo(state: GameState, p: Company, events?: GameEvent[]): s
         month: state.month,
         kind: 'good',
         title: 'Listed on the stock exchange 🔔',
-        text: `The IPO raised $${(proceeds / 1e6).toFixed(1)}M at $${state.stock.price.toFixed(2)} a share. Hold the price at $${K.target} or more for ${K.holdMonths} months to win.`
+        text: `The IPO raised $${(proceeds / 1e6).toFixed(1)}M at $${state.stock.price.toFixed(2)} a share. Hold the price at $${K.target} or more for ${K.holdMonths} months to reach the first milestone.`
     });
     return null;
 }
@@ -150,7 +198,7 @@ export function updateStock(state: GameState, p: Company): void {
     let price = s.price + (fairPrice(state, p) - s.price) * K.speed;
     if (s.public) price *= 1 + (nextRandom(state) * 2 - 1) * K.noise;
     s.price = Math.max(K.minPrice, Math.round(price * 100) / 100);
-    s.above = s.public && s.price >= K.target ? s.above + 1 : 0;
+    s.above = s.public && s.price >= nextMilestone(state) ? s.above + 1 : 0;
     s.floor = s.price <= K.minPrice ? s.floor + 1 : 0;
 }
 
@@ -162,10 +210,30 @@ export function priceChange(state: GameState, months: number): number {
 }
 
 /**
- * Where the board expects the price to be by now: steady compound growth that reaches the target at
- * the ten-year mark and keeps climbing after it, so standing still is never enough.
+ * The share price strong play reaches by now from the player's home region: measured year by year
+ * from the scripted player (rules/expectations.json), compounding smoothly within each year.
+ */
+export function referencePrice(state: GameState): number {
+    const paths: Record<string, number[]> = EXPECT.reference;
+    const path = paths[getPlayer(state).homeId] ?? paths.na;
+    const years = state.month / 12;
+    const last = path.length;
+    if (years >= last) return path[last - 1] * Math.pow(EXPECT.afterGrowth, years - last);
+    const at = (y: number) => (y <= 0 ? K.startPrice : path[y - 1]);
+    const y = Math.floor(years);
+    return at(y) * Math.pow(at(y + 1) / at(y), years - y);
+}
+
+/** The share of strong play the board asks for at this game's difficulty. */
+export function difficultyShare(state: GameState): number {
+    return EXPECT.difficulty[state.difficulty ?? 'normal'];
+}
+
+/**
+ * Where the board expects the price to be by now: a share of what strong play reaches from this home
+ * region. On normal that is half of it; on hard, nearly all of it. Because it is measured from the
+ * game itself it can always be reached, and it flattens when a mature company's growth does.
  */
 export function expectedPrice(state: GameState): number {
-    const pace = K.startPrice * Math.pow(K.target / K.startPrice, state.month / RULES.totalMonths);
-    return Math.min(K.target * 20, pace);
+    return referencePrice(state) * difficultyShare(state);
 }

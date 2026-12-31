@@ -1,0 +1,27 @@
+{
+    "_comment": "What the board measures the share price against. `reference` is the share price strong play reaches at the end of each year, by home region, measured from the scripted player (see src/rules/README.md). The board expects `difficulty` times that. After the last year the reference grows by `afterGrowth` a year.",
+    "difficulty": { "easy": 0.35, "normal": 0.5, "hard": 0.9 },
+    "afterGrowth": 1.03,
+    "reference": {
+        "na": [
+            0.25, 4.42, 13, 32, 51, 132, 184, 259, 296, 296, 296, 296, 296, 299, 305, 315, 315, 322, 380, 390, 402, 402,
+            413, 440, 442
+        ],
+        "eu": [
+            0.25, 3.55, 9.57, 22, 54, 98, 181, 233, 258, 271, 276, 294, 294, 294, 308, 328, 341, 351, 371, 383, 399,
+            422, 437, 453, 459
+        ],
+        "as": [
+            0.25, 1.09, 6.53, 7.69, 17, 50, 79, 196, 263, 285, 285, 307, 323, 332, 355, 358, 381, 390, 421, 436, 454,
+            470, 478, 498, 512
+        ],
+        "sa": [
+            0.25, 0.48, 0.61, 1.07, 6.25, 29, 62, 118, 157, 182, 185, 201, 203, 209, 223, 233, 250, 252, 265, 277, 282,
+            297, 313, 329, 333
+        ],
+        "af": [
+            0.25, 0.25, 0.59, 0.59, 1.51, 5.08, 6.27, 40, 80, 136, 156, 184, 184, 202, 216, 216, 218, 221, 250, 268,
+            268, 270, 270, 308, 319
+        ]
+    }
+}

@@ -1,12 +1,13 @@
 import { COUNTRIES } from '../data/countries';
-import { DEPTS } from '../data/initiatives';
+import { FUNDS } from '../data/initiatives';
 import { boost } from './officers';
-import { payroll, syncRivalStaff, totalPayroll } from './staff';
-import { DEPT_IDS } from './budget';
+import { consultantBill, payroll, syncRivalStaff, totalPayroll } from './staff';
+import { FUND_IDS } from './budget';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, fundDepartments, spendFrom } from './budget';
 import { countryRunningCost, localCostFactor, marketingCost, modifierProduct } from './market';
-import { lvlIn, costIndex } from './tracks';
+import { lvl, lvlIn, costIndex } from './tracks';
+import { termDebt } from './debt';
 import { plantUpkeep, syncCapacity } from './factory';
 import { annualInterestRate, collectionRate, creditMult, upkeepFactor } from './tracks';
 import type { Company, GameEvent, GameState, MonthFinancials } from './types';
@@ -45,6 +46,62 @@ export function takeLoan(company: Company, amount: number): string | null {
     company.cash += amount;
     company.monthFinancing += amount;
     return null;
+}
+
+const TERM = RULES.financing.term;
+
+/** The most the bank will lend long-term, on top of the credit line. */
+export function termLimit(company: Company): number {
+    return Math.round(creditLimit(company) * TERM.limitMultiple);
+}
+
+/** The fixed rate on a term loan signed now: below the credit line's, never under the floor. */
+export function termRate(company: Company, month: number): number {
+    return Math.max(TERM.minRate, annualInterestRate(company, month) - TERM.rateDiscount);
+}
+
+/** What a term loan of this size would cost each month at the start: principal plus interest. */
+export function termPayment(company: Company, month: number, amount: number): number {
+    return Math.round(amount / (TERM.years * 12) + (amount * termRate(company, month)) / 12);
+}
+
+export function termLoanBlocker(company: Company, amount: number): string | null {
+    if (!(amount > 0)) return 'Invalid amount';
+    if (lvl(company, 'audit') < TERM.auditLevel)
+        return `Banks lend long-term only against audited accounts: Audit level ${TERM.auditLevel}`;
+    if (termDebt(company) + amount > termLimit(company)) return 'Over the long-term lending limit';
+    return null;
+}
+
+/** Borrow long-term: the cash arrives now and is repaid in equal monthly parts. */
+export function takeTermLoan(company: Company, month: number, amount: number): string | null {
+    const blocker = termLoanBlocker(company, amount);
+    if (blocker) return blocker;
+    const left = TERM.years * 12;
+    (company.termLoans ??= []).push({
+        principal: amount,
+        payment: Math.ceil(amount / left),
+        rate: termRate(company, month),
+        left
+    });
+    company.cash += amount;
+    company.monthFinancing += amount;
+    return null;
+}
+
+/** Month close: interest on every term loan, and this month's principal. Returns the interest. */
+function serviceTermLoans(company: Company): number {
+    let interest = 0;
+    for (const loan of company.termLoans ?? []) {
+        interest += Math.round((loan.principal * loan.rate) / 12);
+        const pay = Math.min(loan.payment, loan.principal);
+        loan.principal -= pay;
+        loan.left -= 1;
+        company.cash -= pay;
+        company.monthFinancing -= pay;
+    }
+    if (company.termLoans) company.termLoans = company.termLoans.filter((l) => l.principal > 0 && l.left > 0);
+    return interest;
 }
 
 export interface LoanOffer {
@@ -123,6 +180,17 @@ export function factoryUpkeep(company: Company, regionId?: string): number {
         total += plantUpkeep(company, c.id);
     }
     return total;
+}
+
+/**
+ * What a factory plans to sell next month: this month's demand carried on by its own growth, so a
+ * rising market is met while there is capacity. The trend is capped either way, which keeps a sudden
+ * stop from leaving a pile of stock.
+ */
+export function planFor(demand: number, before: number | undefined): number {
+    const cap = RULES.supply.forecastTrendCap;
+    const trend = demand + (demand - (before ?? demand));
+    return Math.round(Math.max(demand * (1 - cap), Math.min(demand * (1 + cap), trend)));
 }
 
 /** Rivals: one factory and one stock for the whole company, shared out evenly when short. */
@@ -214,7 +282,9 @@ function regionalSupply(state: GameState, company: Company): Supply {
         out.shipping += freight;
         pos.inventory = available[r] - (out.units[r] - pos.shipped);
         // Plan next month for local demand; the home factory also plans for what the others asked of it.
-        pos.forecast = Math.round(0.5 * pos.forecast + 0.5 * (pos.demand + (r === home ? asked : 0)));
+        const wanted = pos.demand + (r === home ? asked : 0);
+        pos.forecast = planFor(wanted, pos.lastDemand);
+        pos.lastDemand = wanted;
     }
     if (home in available) company.markets[home].inventory -= shippedOut;
     for (const r of regions) out.cogs += out.cost[r];
@@ -264,16 +334,18 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     // before that department can buy anything else.
     if (!company.isPlayer) syncRivalStaff(company);
     const payrollCost = totalPayroll(company);
+    const consulting = consultantBill(company);
     if (company.isPlayer) {
-        for (const d of DEPT_IDS) {
+        for (const d of FUND_IDS) {
             const before = company.funds[d];
-            spendFrom(company, d, payroll(company, d));
+            // Consultants covering for a team that is too small are billed to the same fund.
+            spendFrom(company, d, payroll(company, d) + consultantBill(company, d));
             if (before >= 0 && company.funds[d] < 0) {
                 events.push({
                     month: state.month,
                     kind: 'bad',
-                    title: `${DEPTS.find((x) => x.id === d)!.name} cannot cover its payroll`,
-                    text: 'Salaries were paid from cash and the department fund is overdrawn. Raise its budget share or shrink the team.'
+                    title: `${FUNDS.find((x) => x.id === d)!.name} cannot cover its payroll`,
+                    text: 'Salaries and any consultants were paid from cash and the department fund is overdrawn. Raise its budget share or shrink the team.'
                 });
             }
         }
@@ -299,13 +371,15 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
         // The head office is paid for at home-region prices.
         Math.round(RULES.hqOverhead * costIndex(company.homeId)) +
             payrollCost +
+            consulting +
             marketing +
             countryCosts +
             factoryUpkeep(company) +
             shipping +
             revenue * (RULES.salesCostRate + RULES.hqRevenueRate)
     );
-    const interest = Math.round((company.debt * annualInterestRate(company, state.month)) / 12);
+    const interest =
+        Math.round((company.debt * annualInterestRate(company, state.month)) / 12) + serviceTermLoans(company);
     const opex = cashOpex + company.monthSpend + company.pendingWriteOff;
     const profit = revenue - cogs - opex - interest;
 
@@ -345,6 +419,8 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
         cashOpex,
         marketingCost: marketing,
         payroll: payrollCost,
+        consulting,
+        firms: company.firmFees ?? 0,
         shipping,
         localSavings,
         initiativeSpend: company.monthSpend,
@@ -354,8 +430,12 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
         production
     };
     company.monthSpend = 0;
+    company.firmFees = 0;
     company.monthFinancing = 0;
     company.pendingWriteOff = 0;
-    if (!company.isPlayer) company.forecast = Math.round(0.5 * company.forecast + 0.5 * wanted);
+    if (!company.isPlayer) {
+        company.forecast = planFor(wanted, company.lastWanted);
+        company.lastWanted = wanted;
+    }
     company.profitStreak = profit > 0 && company.cash > 0 ? company.profitStreak + 1 : 0;
 }

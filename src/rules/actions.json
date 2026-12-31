@@ -135,6 +135,23 @@
             "months": 4
         }
     ],
+    "os": [
+        {
+            "skill": "Entry Level",
+            "people": 5,
+            "months": 2
+        },
+        {
+            "skill": "Seasoned",
+            "people": 10,
+            "months": 3
+        },
+        {
+            "skill": "Veteran",
+            "people": 10,
+            "months": 4
+        }
+    ],
     "ecosystem": [
         {
             "skill": "Entry Level",
