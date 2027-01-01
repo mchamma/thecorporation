@@ -20,8 +20,10 @@ import {
     sizeScale,
     skillOf,
     supportNeed,
+    soloLoad,
     teamFor,
-    totalPayroll
+    totalPayroll,
+    trainBlocker
 } from '../engine/staff';
 import { entryCompliance, isRegional, lvl, lvlAvg, lvlIn } from '../engine/tracks';
 import { expectedPrice, idleCash, ipoChecks, referencePrice } from '../engine/stock';
@@ -52,7 +54,7 @@ import { applyCommand, createGame as newCompany, tick } from '../engine/simulati
 import ACTIONS from '../rules/actions.json';
 import { factoryWorkers, lineOutput, shiftWages, syncCapacity } from '../engine/factory';
 import { rivalShareOfSales } from '../engine/scoring';
-import { loanOffer, planFor } from '../engine/finance';
+import { discretionaryRate, discretionarySpend, loanOffer, planFor } from '../engine/finance';
 import { termDebt } from '../engine/debt';
 import { refreshedAge } from '../engine/product';
 import { agingRate, annualInterestRate, trackAppeal } from '../engine/tracks';
@@ -591,8 +593,11 @@ describe('a consulting firm', () => {
         a.work = a.people;
         expect(firmOffer(p, a)).toBeNull();
         a.work = a.total;
+        // An empty team under a chief who is still settling in: nobody for the firm to work alongside.
         p.staff['growth@na'] = 0;
+        p.officers.growth!.onboarding = 2;
         expect(firmBlocker(p, a)).toMatch(/Nobody is working/);
+        p.officers.growth!.onboarding = 0;
         p.staff['growth@na'] = 10;
         p.funds.growth = 0;
         expect(firmBlocker(p, a)).toMatch(/Over budget/);
@@ -1053,17 +1058,79 @@ describe('headcount and payroll', () => {
     });
 });
 
+describe('discretionary spending', () => {
+    it('spends part of a fund left idle, less with Audit and a settled CFO, and never early or past the cap', () => {
+        const s = createGame({ seed: 3, homeId: 'na' });
+        const p = getPlayer(s);
+        const D = RULES.discretionary;
+        p.officers = {};
+        p.funds.growth = 5_000_000;
+        p.lastFunded.growth = 10_000_000;
+        // Seed money is left alone for the first year.
+        expect(discretionarySpend(p, 'growth', 0, D.graceMonths - 1)).toBe(0);
+        // After that, a share of what the fund holds beyond its buffer.
+        expect(discretionarySpend(p, 'growth', 0, D.graceMonths)).toBe((5_000_000 - D.floor) * D.rate);
+        // The buffer is some months of what the department costs to run.
+        expect(discretionarySpend(p, 'growth', 1_000_000, D.graceMonths)).toBe(
+            (5_000_000 - D.bufferMonths * 1_000_000) * D.rate
+        );
+        expect(discretionarySpend(p, 'growth', 2_000_000, D.graceMonths)).toBe(0);
+        // An ERP system tightens it.
+        p.completed.audit = 1;
+        expect(discretionaryRate(p)).toBeCloseTo(D.rate * (1 - D.perAudit));
+        p.completed.audit = 0;
+        // Never more than a share of what the fund was paid this month.
+        p.lastFunded.growth = 1_000_000;
+        expect(discretionarySpend(p, 'growth', 0, D.graceMonths)).toBe(1_000_000 * D.cap);
+        p.lastFunded.growth = 0;
+        expect(discretionarySpend(p, 'growth', 0, D.graceMonths)).toBe(0);
+    });
+});
+
 describe('headcount and project time', () => {
     it('a project is people × months of work, shared between whatever the team is running', () => {
         let s = createGame({ seed: 6, homeId: 'na' });
         let p = getPlayer(s);
         p.cash = 20_000_000;
         p.funds.growth = 20_000_000;
-        // Nobody on the team: the project cannot be bought. One person is enough to start it, slowly.
+        // Nobody on the team and a chief still settling in: the project cannot be bought.
+        p.officers.growth!.onboarding = p.officers.product!.onboarding = 2;
         expect(initiativeBlocker(p, 'online_ads', 'na')).toMatch(
             /Nobody on this team yet: hire into North America Marketing/
         );
         expect(initiativeBlocker(p, 'design')).toMatch(/Nobody on this team yet: hire into Engineering/);
+        // A settled chief does the work alone: at one person's pace, and one project at a time.
+        p.officers.growth!.onboarding = p.officers.product!.onboarding = 0;
+        expect(initiativeBlocker(p, 'online_ads', 'na')).toBeNull();
+        expect(initiativeDuration(p, 'online_ads', 'na')).toBe(
+            Math.ceil(actionPlan(p, 'online_ads', 'na').months * projectCrew(p, 'online_ads', 'na') - 1e-9)
+        );
+        const alone = getPlayer(
+            applyCommand(s, { type: 'startInitiative', defId: 'online_ads', countryId: 'na' }).state
+        );
+        expect(alone.active).toHaveLength(1);
+        expect(initiativeBlocker(alone, 'mass_media', 'na')).toMatch(/your CMO is already running a project alone/);
+        // The CTO's own project is not held up by the CMO's.
+        expect(initiativeBlocker(alone, 'design')).toBeNull();
+        // Hiring takes the project off the chief's hands and frees them for nothing: the team does the work.
+        alone.staff['growth@na'] = 4;
+        expect(initiativeBlocker(alone, 'mass_media', 'na')).toBeNull();
+        // Training takes a project's place: the third of three, and a full slate leaves no room for it.
+        alone.training['growth@na'] = 2;
+        alone.active.push({ ...alone.active[0], uid: 901, defId: 'mass_media' });
+        expect(initiativeBlocker(alone, 'word_of_mouth', 'na')).toMatch(
+            /already running 3 projects, its training included/
+        );
+        delete alone.training['growth@na'];
+        expect(initiativeBlocker(alone, 'word_of_mouth', 'na')).toBeNull();
+        alone.active.push({ ...alone.active[0], uid: 902, defId: 'word_of_mouth' });
+        expect(trainBlocker(alone, 'growth@na')).toMatch(/already running 3 projects: training takes the place of one/);
+        // For a chief working alone, training under way is the one thing they carry.
+        alone.active.length = 0;
+        alone.staff['growth@na'] = 0;
+        alone.training['growth@na'] = 2;
+        expect(soloLoad(alone, 'growth')).toBe(1);
+        expect(initiativeBlocker(alone, 'mass_media', 'na')).toMatch(/running a project alone, training included/);
         p.staff['growth@na'] = 1;
         expect(initiativeBlocker(p, 'online_ads', 'na')).toBeNull();
         expect(initiativeDuration(p, 'online_ads', 'na')).toBe(10);
@@ -1520,7 +1587,8 @@ describe('chief officers', () => {
         expect(p.candidates.growth).toBeUndefined();
         expect(applyCommand(s, { type: 'hireOfficer', dept: 'growth', index: 0 }).ok).toBe(false);
         expect(applyCommand(s, { type: 'hire', team: 'growth@na' }).ok).toBe(true);
-        expect(initiativeBlocker(p, 'online_ads', 'na')).toMatch(/Nobody on this team yet/);
+        // With nobody on the team yet, the new chief can run one project alone.
+        expect(initiativeBlocker(p, 'online_ads', 'na')).toBeNull();
         // The salary is part of the department's payroll.
         expect(payroll(p, 'growth')).toBe(officerSalary(p, 'growth'));
         expect(officerSalary(p, 'growth')).toBeGreaterThan(RULES.officers.basePayPerMonth);
@@ -1827,6 +1895,64 @@ describe('memos from the officers', () => {
         s = tick(s).state;
         expect(s.log.some((e) => e.title === 'An old memo')).toBe(false);
         expect(s.log.some((e) => e.title === 'Old news')).toBe(true);
+    });
+
+    it("clears a fiscal year's memos when its books close", () => {
+        let s = createGame({ seed: 5, homeId: 'na' });
+        for (let i = 0; i < 10; i++) s = tick(s).state;
+        s.log.push({ month: 10, kind: 'info', cat: 'memo', title: 'A memo from year 0', text: '' });
+        while (!s.closed) {
+            expect(s.log.some((e) => e.title === 'A memo from year 0')).toBe(true);
+            s = tick(s).state;
+        }
+        expect(s.log.some((e) => e.title === 'A memo from year 0')).toBe(false);
+        // The memo announcing the close is written after the year ended, so it stays.
+        expect(s.log.some((e) => e.title === 'Books closed for year 0')).toBe(true);
+    });
+
+    it('reports on rivals with the figures attached, and again a year later while still behind', () => {
+        let s = createGame({ seed: 9, homeId: 'na' });
+        for (let i = 0; i < RULES.memo.quietMonths + 1; i++) s = tick(s).state;
+        const p = getPlayer(s);
+        const rival = s.companies.find((c) => !c.isPlayer)!;
+        // A rival sells more than we do at home, with a phone buyers like better.
+        rival.markets.na.present = true;
+        rival.markets.na.share = 0.3;
+        p.markets.na.share = 0.1;
+        rival.product.baseAppeal = p.product.baseAppeal + 30;
+        const seats = p.officers;
+        const write = (seat: 'growth' | 'product') => {
+            p.officers = { [seat]: { ...seats[seat]!, onboarding: 0 } };
+            p.memos = {};
+            // Everything else the officer might raise has been raised already this year.
+            const events: GameEvent[] = [];
+            for (let n = 0; n < 12 && !events.some((e) => e.rows); n++) {
+                writeMemos(s, p, events);
+                p.memos!.any = p.memos![`by:${seat}`] = -99;
+            }
+            return events.find((e) => e.rows)!;
+        };
+        const share = write('growth');
+        expect(share.title).toBe('Competitor Analysis');
+        expect(share.text).toMatch(/larger share than we do in North America/);
+        expect(share.rows![0]).toMatchObject({ name: 'North America' });
+        expect(share.rows![0].value).toMatch(new RegExp(`You 10% · ${rival.name} 30%`));
+        const phone = write('product');
+        expect(phone.title).toBe('Competitor Analysis');
+        expect(phone.rows!.find((r) => r.me)!.name).toBe('You');
+        expect(phone.rows![0].name).toBe(rival.name);
+        // Not again within the year; again once a year has gone by.
+        p.officers = { product: { ...seats.product!, onboarding: 0 } };
+        const again: GameEvent[] = [];
+        p.memos!.any = p.memos!['by:product'] = -99;
+        writeMemos(s, p, again);
+        expect(again.some((e) => e.title === phone.title)).toBe(false);
+        s.month += RULES.memo.repeat;
+        p.memos!.any = p.memos!['by:product'] = -99;
+        for (const k of Object.keys(p.memos!)) if (k !== 'rivals-phone') p.memos![k] = s.month;
+        p.memos!.any = p.memos!['by:product'] = -99;
+        writeMemos(s, p, again);
+        expect(again.some((e) => e.title === phone.title)).toBe(true);
     });
 
     it('hears nothing from an empty seat or an officer still settling in', () => {

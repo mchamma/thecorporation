@@ -20,7 +20,7 @@ import { regionUnitCost } from '../engine/finance';
 import { boost } from '../engine/officers';
 import { RULES } from '../industries/consumer-electronics';
 import { MAP_MODES, useGameStore } from '../stores/game';
-import { dateLabel, money, num, pct } from '../utils/format';
+import { dateLabel, initial, money, num, pct } from '../utils/format';
 import InitiativeRow from './InitiativeRow.vue';
 import DemandWhy from './DemandWhy.vue';
 import SupplyChart from './SupplyChart.vue';
@@ -43,12 +43,13 @@ const rows = computed(() => {
         .filter((c) => c.markets[id].present)
         .map((c) => ({
             name: c.isPlayer ? 'You' : c.name,
+            letter: initial(c.name),
             color: hex(c.color),
             share: c.markets[id].share,
             price: Math.round(c.markets[id].price * modifierProduct(s, 'price', id, c.id))
         }));
     const rest = Math.max(0, 1 - list.reduce((sum, r) => sum + r.share, 0));
-    return [...list, { name: 'Local brands & non-buyers', color: '#5a6675', share: rest, price: 0 }];
+    return [...list, { name: 'Local brands & non-buyers', letter: '', color: '#5a6675', share: rest, price: 0 }];
 });
 
 /**
@@ -131,6 +132,7 @@ const versus = computed(() => {
             return {
                 name: c.name,
                 color: hex(c.color),
+                letter: initial(c.name),
                 verdict:
                     Math.abs(lead) < 0.005
                         ? 'Level with you'
@@ -440,7 +442,7 @@ const news = computed(() =>
         <section v-if="!pos.present || mode === 'share' || mode === 'competition'">
             <h3>Who is winning here</h3>
             <div v-for="r in rows" :key="r.name" class="share-row">
-                <span class="dot" :style="{ background: r.color }"></span>
+                <span class="dot" :class="{ logo: r.letter }" :style="{ background: r.color }">{{ r.letter }}</span>
                 <span class="grow">{{ r.name }}</span>
                 <span v-if="r.price && (mode === 'competition' || !pos.present)" class="muted">${{ r.price }}</span>
                 <span class="val">{{ pct(r.share, 1) }}</span>
@@ -452,7 +454,7 @@ const news = computed(() =>
             <h3>Why</h3>
             <div v-for="r in versus" :key="r.name" class="versus" :class="{ winning: r.winning }">
                 <div class="who">
-                    <span class="dot" :style="{ background: r.color }"></span>
+                    <span class="dot logo" :style="{ background: r.color }">{{ r.letter }}</span>
                     <b class="grow">{{ r.name }}</b>
                     <span class="verdict">{{ r.verdict }}</span>
                 </div>

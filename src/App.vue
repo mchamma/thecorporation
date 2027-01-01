@@ -159,17 +159,15 @@ function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: stri
 }
 /**
  * The region the department menus act on: the one selected on the map if you sell there, else home.
- * Engineering is company-wide and run from headquarters, so its menu is hidden while another region is selected.
+ * Engineering is company-wide and run from headquarters, so it opens the same screen from any region.
  */
 const menuRegion = computed(() => {
     const p = game.player;
     const id = game.selectedCountryId;
     return p && id && p.markets[id]?.present ? id : (p?.homeId ?? '');
 });
-const menuDepts = computed(() => {
-    const away = !!game.selectedCountryId && game.selectedCountryId !== game.player?.homeId;
-    return DEPTS.filter((d) => d.id !== 'product' || !away);
-});
+/** The same menu whatever region is selected: only the region a department opens on changes. */
+const menuDepts = DEPTS;
 /** Governance has two screens: Legal (the department's own entry) and Finance. */
 const finance = computed(() => game.panel === 'finance');
 const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d.id === game.panel)?.id ?? null)));
@@ -384,6 +382,12 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
                     >
                     <b>{{ e.title }}</b>
                     <span>{{ e.text }}</span>
+                    <dl v-if="e.rows?.length" class="insp-rows">
+                        <div v-for="r in e.rows" :key="r.name" :class="{ me: r.me }">
+                            <dt>{{ r.name }}</dt>
+                            <dd>{{ r.value }}</dd>
+                        </div>
+                    </dl>
                     <small v-if="e.from" class="from">— {{ e.from }}</small>
                     <button v-if="e.go" class="btn memo-go" @click="game.follow(e.go)">{{ e.go.label }} ›</button>
                 </div>

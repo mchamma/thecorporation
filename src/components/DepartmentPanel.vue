@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { budgetLeft } from '../engine/budget';
 import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { COMBOS, DEPTS, FUNDS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
@@ -45,6 +46,7 @@ import { BAND_NAMES, SCRUTINY_KINDS, fightOdds, lossBill, scrutinyPressure, loca
 import {
     HQ,
     hireBlocker,
+    teamSeat,
     hireCost,
     layOffBlocker,
     projectEta,
@@ -61,6 +63,7 @@ import {
     teamPayroll,
     teamProjects,
     crewFor,
+    coveredBy,
     crewOn,
     financeTeam,
     onLoan,
@@ -172,8 +175,8 @@ interface Inspector {
     name: string;
     text: string;
     facts: string[];
-    /** The last memo this officer wrote, shown under their details. */
-    memo?: { title: string; text: string; when: string };
+    /** The memos this officer has on file, newest first, shown under their details. */
+    memos?: { title: string; text: string; when: string; rows?: { name: string; value: string; me?: boolean }[] }[];
     price: string;
     status: string;
     /** A running project: how far along it is (0 to 1) and whether it is moving. */
@@ -558,6 +561,12 @@ const level_ = ref(-1);
 const part_ = ref('');
 const note = ref('');
 /** The player asked for another factory while the ones here are half empty, and is being asked if they are sure. */
+/** The memo opened in an officer's pane: the rest show a title and the start of their text. */
+const openMemo = ref<number | null>(null);
+watch(
+    () => [selected.value, props.dept, props.finance],
+    () => (openMemo.value = null)
+);
 const doubting = ref(false);
 watch(
     () => [props.dept, region.value, props.finance],
@@ -726,9 +735,21 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
         const a = p.value.active.find(
             (x) => x.defId === defId && x.countryId === (isRegionalTrack(def) ? w : undefined)
         );
-        out.status = `In progress · ${a ? etaText(projectEta(p.value, a)) : '?'}`;
+        const by = a && !isCapex(a.defId) ? coveredBy(p.value, teamFor(p.value, a.defId, a.countryId)) : null;
+        out.status = `In progress · ${a ? etaText(projectEta(p.value, a)) : '?'}${by ? ` · ${ROLES[by].title} working alone` : ''}`;
         if (a) {
             out.progress = progressOf(a);
+            if (!isCapex(a.defId)) {
+                const key = teamFor(p.value, a.defId, a.countryId);
+                rightSize(
+                    out,
+                    key,
+                    a.people,
+                    teamProjects(p.value, key).length,
+                    (c) => projectEta(c, a),
+                    a.defId === 'nextgen' ? 0 : supportNeedSoon(p.value, key)
+                );
+            }
             firmAction(out, a);
         }
     } else if (tile.state === 'upcoming')
@@ -751,8 +772,63 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
         out.why = initiativeBlocker(p.value, defId, w) ?? '';
         const buy = () => cmd({ type: 'startInitiative', defId, countryId: w });
         out.actions.push({ label: 'Buy', primary: true, disabled: !!out.why || !playing.value, run: buy });
+        if (!isCapex(defId)) {
+            const key = teamFor(p.value, defId, w);
+            rightSize(
+                out,
+                key,
+                projectCrew(p.value, defId, w),
+                teamProjects(p.value, key).length + 1,
+                (c) => initiativeDuration(c, defId, w),
+                defId === 'nextgen' ? 0 : supportNeed(p.value, key, levelsUnderWay(p.value, key) + 1)
+            );
+        }
     }
     return out;
+}
+
+/**
+ * Hiring from the action itself, so sizing a team to a project does not mean a trip to Team: one
+ * button for exactly the people the project is short of for full speed, with the time it would then
+ * take. At full speed already, it offers the people the level will need to keep running instead.
+ * When the fund or the cash cannot pay for all of them it offers as many as they can.
+ */
+function rightSize(
+    out: Inspector,
+    key: string,
+    full: number,
+    sharing: number,
+    eta: (c: Company) => number,
+    upkeepAfter: number
+) {
+    const c = p.value;
+    const seat = teamSeat(key);
+    if (!c.officers[seat]) return;
+    const size = teamSize(c, key);
+    const spare = size - supportNeed(c, key) - onLoan(c, key);
+    const gap = Math.ceil(full * Math.max(1, sharing) - spare - 1e-9);
+    const want = gap > 0 ? gap : Math.max(0, upkeepAfter - size);
+    if (want <= 0) return;
+    const afford = Math.floor(Math.min(budgetLeft(c, seat), c.cash) / hireCost(c, key, 1, 1));
+    const fits = Math.max(0, Math.min(want, afford, RULES.staff.maxTeam - size));
+    const people = fits || want;
+    const blocker = hireBlocker(c, key, 1, people);
+    const grown = { ...toRaw(c), staff: { ...c.staff, [key]: size + people } } as Company;
+    const from = eta(c);
+    const to = eta(grown);
+    const time = gap <= 0 ? '' : Number.isFinite(from) ? `${from} → ${to} mo · ` : `${to} mo · `;
+    out.actions.push({
+        over: 'Team',
+        label:
+            gap <= 0
+                ? `Hire ${people} to keep it running`
+                : people < want
+                  ? `Hire ${people}: all you can afford now`
+                  : `Hire ${people} for full speed`,
+        sub: blocker ?? `${time}${money(hireCost(c, key, 1, people))} + ${money(people * salaryOf(c, key))}/mo`,
+        disabled: !playing.value || !!blocker,
+        run: () => cmd({ type: 'hire', team: key, people })
+    });
 }
 
 /** The plant as a main action: a picture of it, with factories, lines and shifts as the things to work on. */
@@ -1017,6 +1093,9 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
             : undefined;
     // What the project would get: an equal share of the people not busy keeping things running.
     const got = crewOn(p.value, key, full, sharing);
+    // With nobody free the chief does it alone: said in words, so the long wait has a reason on screen.
+    const solo = coveredBy(p.value, key);
+    const alone = solo ? `your ${ROLES[solo].title} working alone` : '';
     const busy = Math.min(size, supportNeed(p.value, key));
     // At most ten figures: a bigger crew is drawn to scale.
     const shown = Math.min(10, full);
@@ -1024,7 +1103,7 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
     into.status = !Number.isFinite(months)
         ? `${size > 0 ? 'Nobody free' : 'No team'} to build it · ${planned} mo at full speed`
         : slow
-          ? `Takes ${months} mo with this team · ${planned} at full speed`
+          ? `Takes ${months} mo with ${alone || 'this team'} · ${planned} at full speed`
           : `Takes ${months} mo`;
     into.progress = {
         done: 0,
@@ -1039,11 +1118,13 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
             sub:
                 got >= full
                     ? 'full speed'
-                    : busy > 0
-                      ? `${busy} assigned`
-                      : sharing > 1
-                        ? `${sharing} projects share`
-                        : 'for full speed',
+                    : solo
+                      ? `${ROLES[solo].title} alone`
+                      : busy > 0
+                        ? `${busy} assigned`
+                        : sharing > 1
+                          ? `${sharing} projects share`
+                          : 'for full speed',
             tone: got <= 0 ? 'bad' : got < full ? 'warn' : '',
             dots: { total: shown, on: Math.round(Math.min(1, got / full) * shown) },
             run: toTeam('headcount')
@@ -1160,9 +1241,11 @@ function inspectOfficer(): Inspector {
         out.facts.push(`${f.label}: ${signed(f.value)} a month`);
     if (mood.tone === 'warn' || mood.tone === 'bad')
         out.status = `${mood.name}: a rival may make them an offer. Paying above market wins loyalty back.`;
-    // Their last memo still on file (memos are cleared after a year).
-    const memo = [...game.state!.log].reverse().find((e) => e.cat === 'memo' && e.from?.startsWith(`${o.name},`));
-    if (memo) out.memo = { title: memo.title, text: memo.text, when: dateLabel(memo.month) };
+    // Every memo of theirs still on file: a year's memos are cleared when its books close.
+    out.memos = [...game.state!.log]
+        .reverse()
+        .filter((e) => e.cat === 'memo' && e.from?.startsWith(`${o.name},`))
+        .map((e) => ({ title: e.title, text: e.text, when: dateLabel(e.month), rows: e.rows }));
     out.why = 'Pay follows the market for a company your size, so it rises as you grow.';
     out.choices = PAY_LEVELS.map((l) => ({
         label: l.name,
@@ -1195,7 +1278,9 @@ function inspectTeamMain(): Inspector {
                 const eta = projectEta(p.value, a);
                 return {
                     name: INITIATIVE_BY_ID[a.defId].name,
-                    people: `${+crewFor(p.value, a).toFixed(1)} of ${a.people}`,
+                    people: coveredBy(p.value, key)
+                        ? `${ROLES[coveredBy(p.value, key)!].title} alone`
+                        : `${+crewFor(p.value, a).toFixed(1)} of ${a.people}`,
                     eta: Number.isFinite(eta) ? `${eta} mo` : 'stalled',
                     stalled: !Number.isFinite(eta)
                 };
@@ -2410,11 +2495,29 @@ const alert = computed(() => {
                     <ul v-if="inspector.facts.length" class="insp-facts">
                         <li v-for="f in inspector.facts" :key="f">{{ f }}</li>
                     </ul>
-                    <div v-if="inspector.memo" class="insp-memo">
-                        <small class="muted">📝 Last memo · {{ inspector.memo.when }}</small>
-                        <b>{{ inspector.memo.title }}</b>
-                        <span>{{ inspector.memo.text }}</span>
-                    </div>
+                    <template v-if="inspector.memos?.length">
+                        <small class="muted insp-memo-head">📝 Memos on file · {{ inspector.memos.length }}</small>
+                        <button
+                            v-for="(m, i) in inspector.memos"
+                            :key="i"
+                            class="insp-memo"
+                            :class="{ open: openMemo === i }"
+                            :aria-expanded="openMemo === i"
+                            @click="openMemo = openMemo === i ? null : i"
+                        >
+                            <small class="muted"
+                                >{{ m.when }} <i>{{ openMemo === i ? '▾' : '▸' }}</i></small
+                            >
+                            <b>{{ m.title }}</b>
+                            <span class="body">{{ m.text }}</span>
+                            <dl v-if="openMemo === i && m.rows?.length" class="insp-rows">
+                                <div v-for="r in m.rows" :key="r.name" :class="{ me: r.me }">
+                                    <dt>{{ r.name }}</dt>
+                                    <dd>{{ r.value }}</dd>
+                                </div>
+                            </dl>
+                        </button>
+                    </template>
                     <div class="insp-foot">
                         <p v-if="inspector.status" class="insp-status">{{ inspector.status }}</p>
                         <div
@@ -2501,6 +2604,7 @@ const alert = computed(() => {
             <button class="budget" aria-label="Adjust budgets" @click="game.panel = 'budget'">
                 <span class="muted small">Budget · {{ Math.round(p.budgetShare[seat] * 100) }}%</span>
                 <b :class="{ neg: p.funds[seat] < 0 }">{{ money(p.funds[seat]) }}</b>
+                <small v-if="p.leak?.[seat]" class="leak">−{{ money(p.leak[seat]) }}/mo discretionary</small>
             </button>
             <div
                 v-for="m in meters"

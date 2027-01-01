@@ -383,6 +383,7 @@ const budgetRows = computed(() =>
         team: staffIn(p.value, d.id),
         payroll: payroll(p.value, d.id),
         funded: p.value.lastFunded[d.id],
+        leak: p.value.leak?.[d.id] ?? 0,
         available: p.value.funds[d.id],
         spent: p.value.spent[d.id]
     }))
@@ -403,6 +404,7 @@ const lines = computed(() => [
     ['Operating expenses (incl. initiatives)', -f.value.opex],
     ['  of which payroll', -f.value.payroll],
     ...(f.value.consulting ? [['  of which consultants', -f.value.consulting]] : []),
+    ...(f.value.discretionary ? [['  of which discretionary spending', -f.value.discretionary]] : []),
     ...(f.value.firms ? [['  of which consulting firms', -f.value.firms]] : []),
     ['Interest', -f.value.interest],
     ['Operating profit', f.value.profit]
@@ -732,6 +734,7 @@ const cashLines = computed(() => [
                                 <th class="r">Share of gross margin</th>
                                 <th class="r">Added last month</th>
                                 <th class="r">Available</th>
+                                <th class="r">Discretionary / mo</th>
                                 <th class="r">Spent to date</th>
                             </tr>
                         </thead>
@@ -743,6 +746,7 @@ const cashLines = computed(() => [
                                 <td class="r">{{ Math.round(b.share * 100) }}%</td>
                                 <td class="r">{{ money(b.funded) }}</td>
                                 <td class="r" :class="{ neg: b.available < 0 }">{{ money(b.available) }}</td>
+                                <td class="r" :class="{ neg: b.leak > 0 }">{{ b.leak ? money(-b.leak) : '—' }}</td>
                                 <td class="r muted">{{ money(b.spent) }}</td>
                             </tr>
                             <tr class="total">
@@ -752,6 +756,9 @@ const cashLines = computed(() => [
                                 <td class="r">{{ Math.round(budgetTotals.share * 100) }}%</td>
                                 <td class="r">{{ money(budgetTotals.funded) }}</td>
                                 <td class="r">{{ money(budgetTotals.available) }}</td>
+                                <td class="r" :class="{ neg: (f.discretionary ?? 0) > 0 }">
+                                    {{ f.discretionary ? money(-f.discretionary) : '—' }}
+                                </td>
                                 <td class="r muted">{{ money(budgetTotals.spent) }}</td>
                             </tr>
                         </tbody>

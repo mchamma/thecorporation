@@ -1,16 +1,16 @@
 import { COUNTRIES } from '../data/countries';
 import { FUNDS } from '../data/initiatives';
-import { boost } from './officers';
+import { boost, officerOf } from './officers';
 import { consultantBill, payroll, syncRivalStaff, totalPayroll } from './staff';
 import { FUND_IDS } from './budget';
 import { RULES } from '../industries/consumer-electronics';
-import { budgetLeft, fundDepartments, spendFrom } from './budget';
+import { budgetLeft, fundDepartments, spendFrom, zeroBudgets } from './budget';
 import { countryRunningCost, localCostFactor, marketingCost, modifierProduct } from './market';
 import { lvl, lvlIn, costIndex } from './tracks';
 import { termDebt } from './debt';
 import { plantUpkeep, syncCapacity } from './factory';
 import { annualInterestRate, collectionRate, creditMult, upkeepFactor } from './tracks';
-import type { Company, GameEvent, GameState, MonthFinancials } from './types';
+import type { Company, GameEvent, GameState, MonthFinancials, Seat } from './types';
 
 export function emptyFinancials(): MonthFinancials {
     return {
@@ -300,6 +300,33 @@ function regionalSupply(state: GameState, company: Company): Supply {
  * costs, collections and interest. Revenue and collections, and profit and cash, differ.
  */
 export function closeMonth(state: GameState, company: Company, events: GameEvent[]): void {
+    closeMonthInner(state, company, events);
+}
+
+/** What a fund may hold before the rest counts as idle: some months of the department's running costs. */
+export function idleBuffer(running: number): number {
+    const D = RULES.discretionary;
+    return Math.max(D.floor, D.bufferMonths * running);
+}
+
+/** Share of a fund's idle money spent each month: less with every Audit level and with a settled CFO. */
+export function discretionaryRate(company: Company): number {
+    const D = RULES.discretionary;
+    const cfo = officerOf(company, 'governance');
+    const saved = D.perAudit * lvl(company, 'audit') + (cfo && cfo.onboarding <= 0 ? D.cfo : 0);
+    return D.rate * Math.max(D.minFactor, 1 - saved);
+}
+
+/** What a department spends this month on nothing in particular, given what it costs to run. */
+export function discretionarySpend(company: Company, dept: Seat, running: number, month: number): number {
+    if (!company.isPlayer || month < RULES.discretionary.graceMonths) return 0;
+    const idle = company.funds[dept] - idleBuffer(running);
+    if (idle <= 0) return 0;
+    const most = company.lastFunded[dept] * RULES.discretionary.cap;
+    return Math.floor(Math.min(idle * discretionaryRate(company), most) / 1000) * 1000;
+}
+
+function closeMonthInner(state: GameState, company: Company, events: GameEvent[]): void {
     const wanted = COUNTRIES.reduce((sum, c) => sum + company.markets[c.id].demand, 0);
     const supply = company.isPlayer ? regionalSupply(state, company) : pooledSupply(state, company);
     const { production, productionCost, cogs, localSavings, shipping } = supply;
@@ -368,12 +395,26 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
     }
     if (company.marketingPaused) marketing = 0;
     if (company.isPlayer) spendFrom(company, 'growth', marketing);
+    // Money left idle in a fund gets spent: the departments find uses for it that build nothing.
+    let discretionary = 0;
+    if (company.isPlayer) {
+        company.leak = zeroBudgets();
+        for (const d of FUND_IDS) {
+            const running = payroll(company, d) + consultantBill(company, d) + (d === 'growth' ? marketing : 0);
+            const amount = discretionarySpend(company, d, running, state.month);
+            if (amount <= 0) continue;
+            spendFrom(company, d, amount);
+            company.leak[d] = amount;
+            discretionary += amount;
+        }
+    }
     const cashOpex = Math.round(
         // The head office is paid for at home-region prices.
         Math.round(RULES.hqOverhead * costIndex(company.homeId)) +
             payrollCost +
             consulting +
             marketing +
+            discretionary +
             countryCosts +
             factoryUpkeep(company) +
             shipping +
@@ -421,6 +462,7 @@ export function closeMonth(state: GameState, company: Company, events: GameEvent
         marketingCost: marketing,
         payroll: payrollCost,
         consulting,
+        discretionary,
         firms: company.firmFees ?? 0,
         shipping,
         localSavings,

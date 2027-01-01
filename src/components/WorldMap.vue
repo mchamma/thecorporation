@@ -1,23 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { HQ_CITIES } from '../data/hq';
+import { RIVAL_HQ } from '../data/rivalHq';
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { effectiveAwareness, effectiveReach, isPrimed, marketPhase } from '../engine/market';
 import { WorldMapRenderer, type CountryLabel, type Flight } from '../rendering/worldMap';
 import { MAP_MODES, useGameStore } from '../stores/game';
-import { money, pct } from '../utils/format';
+import { initial, money, pct } from '../utils/format';
 
 const game = useGameStore();
 const host = ref<HTMLDivElement | null>(null);
 const tip = ref<{ id: string | null; name: string; x: number; y: number } | null>(null);
 let renderer: WorldMapRenderer | null = null;
 
-const AVAILABLE = 0x3a4656;
+const AVAILABLE = 0x2b5370;
 /** Not entered, but you already sell next door: cheaper to open, starts better known. */
-const PRIMED = 0x566577;
-const SEQUENTIAL = [0x0e3d7e, 0x1b64be, 0x338ced, 0x84b9f3, 0xcce3fd];
-const LOSS = [0x383838, 0x8a4a4a, 0xeb6263];
-const GAIN = [0x383838, 0x2f5f96, 0x338ced];
+const PRIMED = 0x4f86a6;
+// Cyan on navy: dim teal for a little, near-white for a lot.
+const SEQUENTIAL = [0x0f5e8c, 0x1488c2, 0x22b4ea, 0x7fdcff, 0xe2f8ff];
+const LOSS = [0x2b5370, 0x9a4f5e, 0xff6b6e];
+const GAIN = [0x2b5370, 0x1c8fc7, 0x4fd8ff];
 
 const MODES = MAP_MODES;
 
@@ -97,9 +99,6 @@ function valueText(id: string): string {
     }
 }
 
-/** The letter on the company's badge: the first letter or digit of its name. */
-const initial = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? 'C').toUpperCase();
-
 function update() {
     const s = game.state;
     const p = game.player;
@@ -128,7 +127,7 @@ function update() {
                 ? s.companies
                       .filter((k) => k.markets[c.id].share > 0)
                       .sort((a, b) => b.markets[c.id].share - a.markets[c.id].share)
-                      .map((k) => ({ color: k.color, text: pct(k.markets[c.id].share) }))
+                      .map((k) => ({ color: k.color, text: pct(k.markets[c.id].share), letter: initial(k.name) }))
                 : game.mapMode === 'awareness' && pos.present
                   ? // Reach view: both halves of selling here, always on show under the name.
                     [
@@ -149,7 +148,19 @@ function update() {
     renderer.setLabels(labels);
     // The headquarters city: the company's building, under its country's flag.
     const city = p.hq ? HQ_CITIES[p.hq] : undefined;
-    renderer.setHq(city ? { at: city.at, color: p.color, letter: initial(p.name), flag: city.flag } : null);
+    const hqs = city ? [{ at: city.at, color: p.color, letter: initial(p.name), flag: city.flag }] : [];
+    // The Rivals view also shows where each rival is run from.
+    if (game.mapMode === 'competition')
+        for (const k of s.companies) {
+            const home = k.isPlayer ? undefined : RIVAL_HQ[k.id]?.[k.homeId];
+            if (home) hqs.push({ at: home.at, color: k.color, letter: initial(k.name), flag: home.flag });
+        }
+    renderer.setHqs(hqs);
+    // Rings pulse around the headquarters and over every region that builds phones.
+    renderer.setBeacons(
+        city?.at ?? null,
+        COUNTRIES.filter((c) => p.markets[c.id].factories > 0).map((c) => c.id)
+    );
     flights();
 }
 
@@ -166,6 +177,18 @@ function flights() {
     const jets: Flight[] = p.active
         .filter((a) => a.defId === 'entry' && a.countryId)
         .map((a) => ({ kind: 'jet', from: p.homeId, to: a.countryId!, logo, label }));
+    // A rival opening a market flies its own jet there, under its own mark.
+    for (const k of game.state!.companies)
+        if (!k.isPlayer && !k.bankrupt)
+            for (const a of k.active)
+                if (a.defId === 'entry' && a.countryId)
+                    jets.push({
+                        kind: 'jet',
+                        from: k.homeId,
+                        to: a.countryId,
+                        logo: { color: k.color, letter: initial(k.name) },
+                        label: k.name
+                    });
     const ships: Flight[] = COUNTRIES.filter((c) => c.id !== p.homeId && p.markets[c.id].shipped > 0).map((c) => ({
         kind: 'ship',
         from: p.homeId,
@@ -276,7 +299,9 @@ watch(
                 </template>
                 <template v-else>
                     <span v-for="c in game.state!.companies" :key="c.id" class="key">
-                        <i :style="{ background: hex(c.color) }"></i>{{ c.isPlayer ? 'You' : c.name }}
+                        <i class="logo" :style="{ background: hex(c.color) }">{{ initial(c.name) }}</i>{{
+                            c.isPlayer ? 'You' : c.name
+                        }}
                     </span>
                 </template>
                 <span class="key"><i :style="{ background: hex(AVAILABLE) }"></i>Not entered</span>

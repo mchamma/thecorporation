@@ -415,7 +415,11 @@ export function tick(input: GameState, commands: GameCommand[] = [], opts: { def
 
     state.log.push(...events);
     // Old memos are cleared away; the news stays as the record of what happened.
-    state.log = state.log.filter((e) => !isMemo(newsCat(e)) || state.month - e.month <= RULES.memo.expireMonths);
+    // So is every memo of a fiscal year once that year's books are closed.
+    const closedThrough = state.closed ? state.closed.year * 12 : -1;
+    state.log = state.log.filter(
+        (e) => !isMemo(newsCat(e)) || (state.month - e.month <= RULES.memo.expireMonths && e.month > closedThrough)
+    );
     if (state.log.length > MAX_LOG) state.log = state.log.slice(-MAX_LOG);
     return { state, events };
 }

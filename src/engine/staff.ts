@@ -291,7 +291,30 @@ export function freePeople(company: Company, key: string): number {
 export function crewOn(company: Company, key: string, people: number, sharing?: number): number {
     if (!company.isPlayer) return people;
     const n = Math.max(1, sharing ?? teamProjects(company, key).length);
-    return Math.min(people, freePeople(company, key) / n);
+    const free = freePeople(company, key);
+    return Math.min(people, (free > 0 ? free : coveredBy(company, key) ? S.officerCrew : 0) / n);
+}
+
+/**
+ * The chief who does the work when a team has nobody free: settled in the seat, they put in one
+ * person's worth themselves, so a project runs, only slowly. Null when the team has free people, the
+ * seat is empty or its officer is still settling in.
+ */
+export function coveredBy(company: Company, key: string): Seat | null {
+    if (!company.isPlayer || freePeople(company, key) > 0) return null;
+    const seat = teamSeat(key);
+    const o = officerOf(company, seat);
+    return o && o.onboarding <= 0 ? seat : null;
+}
+
+/** The projects a chief is running alone, across all of their teams. */
+export function soloProjects(company: Company, seat: Seat): ActiveInitiative[] {
+    return company.active.filter(
+        (a) =>
+            !CAPEX.has(a.defId) &&
+            !lent(company, a) &&
+            coveredBy(company, teamFor(company, a.defId, a.countryId)) === seat
+    );
 }
 
 /** Months until a running project finishes at the team's current size. */
@@ -353,6 +376,19 @@ export function salaryOf(company: Company, key: string): number {
 export function teamPayroll(company: Company, key: string): number {
     return teamSize(company, key) * salaryOf(company, key);
 }
+/** What a team has on its plate: its running projects, and its training, which takes a project's place. */
+export function teamLoad(company: Company, key: string): number {
+    return teamProjects(company, key).length + (trainingLeft(company, key) > 0 ? 1 : 0);
+}
+
+/** What a chief is carrying alone: the projects and training of their teams that have nobody free. */
+export function soloLoad(company: Company, seat: Seat): number {
+    const training = Object.keys(company.training).filter(
+        (key) => trainingLeft(company, key) > 0 && coveredBy(company, key) === seat
+    ).length;
+    return soloProjects(company, seat).length + training;
+}
+
 /** Months left on a team's training, 0 when none is running. */
 export function trainingLeft(company: Company, key: string): number {
     return company.training[key] ?? 0;
@@ -370,6 +406,13 @@ export function trainBlocker(company: Company, key: string): string | null {
     if (skillOf(company, key) >= TOP_SKILL) return `Already ${skillName(TOP_SKILL)}`;
     if (trainingLeft(company, key) > 0) return 'Training already under way';
     if (teamSize(company, key) <= 0) return 'Nobody to train';
+    // Training takes a project's place: a team with a full slate waits, and so does one whose chief is
+    // already carrying a project alone.
+    if (teamLoad(company, key) >= S.maxParallel)
+        return `This team is already running ${S.maxParallel} projects: training takes the place of one`;
+    const solo = coveredBy(company, key);
+    if (solo && soloLoad(company, solo) >= S.officerProjects)
+        return `Your ${ROLES[solo].title} is already running a project alone: training counts as another`;
     const cost = trainCost(company, key);
     if (cost > budgetLeft(company, teamSeat(key))) return `Over budget: training costs $${cost / 1000}k`;
     if (company.cash < cost) return 'Not enough cash';

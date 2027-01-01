@@ -244,6 +244,17 @@ select {
     inset: 0;
 }
 
+/* A control-room screen: faint scan lines and darker corners over the map, never in the way of a tap. */
+.map-canvas::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse at center, transparent 55%, rgba(2, 8, 20, 0.6) 100%),
+        repeating-linear-gradient(to bottom, rgba(79, 216, 255, 0.035) 0 1px, transparent 1px 3px);
+}
+
 .map-tip {
     position: absolute;
     z-index: 2;
@@ -4496,12 +4507,41 @@ input.switch {
     }
 }
 
-/* An officer's last memo, under their details. */
+/* An officer's memos, under their details. */
+.insp-memo-head {
+    display: block;
+    margin-top: 12px;
+}
+
 .insp-memo {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    margin-top: 10px;
+    width: 100%;
+    margin-top: 8px;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    small {
+        display: flex;
+        justify-content: space-between;
+
+        i {
+            font-style: normal;
+        }
+    }
+
+    /* Closed: the title and the start of the text. Tapped: all of it, and any figures sent with it. */
+    &:not(.open) .body {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--ink-2);
+    }
+
     padding: 10px 12px;
     border-left: 3px solid var(--accent);
     border-radius: 8px;
@@ -4613,4 +4653,28 @@ input.switch {
             min-width: 0;
         }
     }
+}
+
+/* A company's mark: its letter on a badge in its colour, wherever a plain colour dot used to stand for it. */
+.share-row .dot.logo,
+.versus .dot.logo,
+.legend .key i.logo {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    color: #fff;
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 800;
+    line-height: 1;
+}
+
+/* Idle fund money being spent: shown on the department's budget button so the loss has a place on screen. */
+.dept-bar .budget .leak {
+    color: var(--bad, #ff6b6b);
+    font-size: 11px;
+    white-space: nowrap;
 }

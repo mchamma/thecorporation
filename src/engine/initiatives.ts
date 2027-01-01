@@ -5,10 +5,14 @@ import { refreshedAge } from './product';
 import { boost, emptySeats, ROLES, seatOf, vacancyBlocker } from './officers';
 import {
     crewFor,
+    coveredBy,
     crewOn,
     freePeople,
     openTeams,
     projectEta,
+    soloLoad,
+    teamLoad,
+    trainingLeft,
     sizeScale,
     skillName,
     skillOf,
@@ -147,7 +151,8 @@ export function projectCrew(company: Company, defId: InitiativeEffect, countryId
 
 /**
  * Months the next step would take this company if started now: the work (crew × months) divided by
- * the people the team could put on it alongside what it already runs. Infinity with nobody on the team.
+ * the people the team could put on it alongside what it already runs. With nobody free its chief does
+ * one person's worth alone; Infinity when there is no settled chief either.
  */
 export function initiativeDuration(company: Company, defId: InitiativeEffect, countryId?: string): number {
     const plan = actionPlan(company, defId, countryId);
@@ -229,17 +234,25 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         // Nothing new starts in a department without its chief.
         const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
         if (vacant) return vacant;
-        // A project needs somebody to do it. Construction is contracted out, so it does not.
-        if (!isCapex(defId) && teamSize(company, team) <= 0) {
-            const region = COUNTRY_BY_ID[teamRegion(team)]?.name;
-            const name = DEPTS.find((d) => d.id === def.dept)!.name;
-            return `${NOBODY}: hire into ${region ? `${region} ` : ''}${name} first`;
+        // A project needs somebody to do it. Construction is contracted out, so it does not. With
+        // nobody free on the team its chief does the work alone: slowly, and one project at a time.
+        if (!isCapex(defId) && freePeople(company, team) <= 0) {
+            const seat = coveredBy(company, team);
+            if (seat) {
+                if (soloLoad(company, seat) >= RULES.staff.officerProjects)
+                    return `${SOLO_BUSY}: your ${ROLES[seat].title} is already running a project alone, training included. Hire into the team to start another`;
+            } else if (teamSize(company, team) <= 0) {
+                const region = COUNTRY_BY_ID[teamRegion(team)]?.name;
+                const name = DEPTS.find((d) => d.id === def.dept)!.name;
+                return `${NOBODY}: hire into ${region ? `${region} ` : ''}${name} first`;
+            } else {
+                // Upkeep comes first: with everyone keeping things running, a project would never move.
+                return 'Nobody free on this team: everyone is keeping what is built running. Hire more first';
+            }
         }
-        // Upkeep comes first: with everyone keeping things running, a project would never move.
-        if (!isCapex(defId) && freePeople(company, team) <= 0)
-            return 'Nobody free on this team: everyone is keeping what is built running. Hire more first';
-        if (!isCapex(defId) && teamProjects(company, team).length >= RULES.staff.maxParallel)
-            return `This team is already running ${RULES.staff.maxParallel} projects`;
+        // Training takes one of the team's places.
+        if (!isCapex(defId) && teamLoad(company, team) >= RULES.staff.maxParallel)
+            return `This team is already running ${RULES.staff.maxParallel} projects${trainingLeft(company, team) > 0 ? ', its training included' : ''}`;
     }
     const cost = initiativeCost(company, defId, countryId);
     // The player's departments can only commit what is in their fund. Capital expenditure is the
@@ -255,6 +268,8 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
 
 /** How a blocker starts when the only thing missing is people on the team. */
 export const NOBODY = 'Nobody on this team yet';
+/** How a blocker starts when the chief covering for an empty team already has a project of their own. */
+export const SOLO_BUSY = 'Nobody free to take this on';
 
 /** Capital expenditure: factories and production lines. Financed from cash or debt, outside the department funds. */
 export function isCapex(defId: InitiativeEffect): boolean {

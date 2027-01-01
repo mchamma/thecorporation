@@ -158,6 +158,8 @@ export interface MonthFinancials {
     firms?: number;
     /** Consultants covering for teams that were too small, included in cashOpex. */
     consulting?: number;
+    /** Idle fund money the departments spent on nothing in particular, included in cashOpex. */
+    discretionary?: number;
     /** Freight paid to ship stock from the home region, included in cashOpex. */
     shipping: number;
     /** Unit-cost savings from local warehouses and assembly, realised when units sell. */
@@ -197,6 +199,8 @@ export interface Company {
     funds: DeptBudgets;
     /** Paid into each fund at the last month close. */
     lastFunded: DeptBudgets;
+    /** Discretionary spending out of each fund last month. Absent in older saves. */
+    leak?: DeptBudgets;
     /** Spent by each department since the start of the game. */
     spent: DeptBudgets;
     /** People in each team, keyed `dept@region` or `dept@hq` for the company-wide teams. */
@@ -414,6 +418,8 @@ export interface GameEvent {
     /** An internal memo: who wrote it, and the screen that deals with it. */
     from?: string;
     go?: MemoLink;
+    /** Figures a memo carries with it, as they stood when it was written: a name and a value a row. */
+    rows?: { name: string; value: string; me?: boolean }[];
 }
 
 export interface HistoryPoint {

@@ -3,9 +3,10 @@ import { TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { initiativeBlocker } from './initiatives';
 import { officerOf, ROLES } from './officers';
+import { datedPenalty, effectiveAppeal } from './product';
 import { SCRUTINY_KINDS } from './scrutiny';
 import { earningsMultiple, expectedPrice, idleCash } from './stock';
-import { lvl, lvlIn, scrutinyBand } from './tracks';
+import { lvl, lvlIn, scrutinyBand, trackAppeal } from './tracks';
 import type { Company, GameEvent, GameState, MemoLink, Seat, TrackId } from './types';
 
 const M = RULES.memo;
@@ -20,6 +21,8 @@ interface Memo {
     title: string;
     text: string;
     go?: MemoLink;
+    /** Figures sent with the memo, shown when it is opened. */
+    rows?: GameEvent['rows'];
 }
 
 const building = (p: Company, id: string, region?: string) =>
@@ -33,13 +36,19 @@ const hasAny = (p: Company, region: string, group: string) =>
             (lvlIn(p, t.id as TrackId, region) > 0 || building(p, t.id, region))
     );
 const present = (p: Company) => COUNTRIES.filter((c) => p.markets[c.id].present);
+const percent = (n: number) => `${Math.round(n * 100)}%`;
+const rivalsOf = (s: GameState) => s.companies.filter((c) => !c.isPlayer && !c.bankrupt);
+/** A phone's appeal as buyers in the player's home market see it: the phone, less being dated, plus its tracks. */
+export function phoneAppeal(c: Company, home: string): number {
+    return effectiveAppeal(c.product) - datedPenalty(c.genBehind) + trackAppeal(c, COUNTRY_BY_ID[home]);
+}
 
 /**
  * What each chief officer would raise this month, most pressing first. These are advice, not
  * warnings: nothing happens when one is ignored, and each links to the screen that deals with it.
  */
 const DESK: Record<Seat, (state: GameState, p: Company) => Memo[]> = {
-    growth: (_s, p) => {
+    growth: (s, p) => {
         const out: Memo[] = [];
         for (const c of present(p)) {
             const m = p.markets[c.id];
@@ -68,10 +77,35 @@ const DESK: Record<Seat, (state: GameState, p: Company) => Memo[]> = {
                 text: `Everything we need to enter ${next.name} is in place: the officers, the systems, the compliance and the people to lend. I recommend opening sales offices there while rivals are still thin on the ground.`,
                 go: { panel: 'projects', region: next.id, label: 'Open the checklist' }
             });
+        // Regions where a competitor sells more than we do: raised again each year for as long as it is so.
+        const rivals = rivalsOf(s);
+        const losing = present(p).filter((c) => rivals.some((k) => k.markets[c.id].share > p.markets[c.id].share));
+        if (losing.length) {
+            const names = losing.map((c) => c.name);
+            const list =
+                names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+            out.push({
+                topic: 'rivals-share',
+                title: 'Competitor Analysis',
+                text: `A competitor holds a larger share than we do in ${list}. Share follows awareness, reach, appeal and price: the Rivals view of each region shows which of them we are losing on. I recommend closing the biggest gap first.`,
+                go: { panel: 'growth', region: losing[0].id, label: 'Open Marketing' },
+                rows: present(p).map((c) => ({
+                    name: c.name,
+                    value: [
+                        `You ${percent(p.markets[c.id].share)}`,
+                        ...rivals
+                            .filter((k) => k.markets[c.id].share > 0)
+                            .sort((a, b) => b.markets[c.id].share - a.markets[c.id].share)
+                            .map((k) => `${k.name} ${percent(k.markets[c.id].share)}`)
+                    ].join(' · '),
+                    me: !losing.includes(c)
+                }))
+            });
+        }
         return out;
     },
 
-    product: (_s, p) => {
+    product: (s, p) => {
         const out: Memo[] = [];
         const age = Math.round(p.product.ageMonths);
         if (p.genBehind > 0 && !building(p, 'nextgen'))
@@ -94,6 +128,24 @@ const DESK: Record<Seat, (state: GameState, p: Company) => Memo[]> = {
                 title: 'Software updates would keep the phone fresh',
                 text: `Our phone is ${age} months old and has had no operating system work. I recommend the first Operating system level: updates slow how fast an older phone ages.`,
                 go: { panel: 'product', region: p.homeId, tile: 'os', label: 'Open Engineering' }
+            });
+        // A competitor's phone that buyers like better than ours: raised again each year for as long as it is so.
+        const mine = phoneAppeal(p, p.homeId);
+        const phones = [p, ...rivalsOf(s)]
+            .map((c) => ({ c, appeal: phoneAppeal(c, p.homeId) }))
+            .sort((a, b) => b.appeal - a.appeal);
+        const ahead = phones.filter((x) => !x.c.isPlayer && x.appeal >= mine + M.appealGap);
+        if (ahead.length)
+            out.push({
+                topic: 'rivals-phone',
+                title: 'Competitor Analysis',
+                text: `Our Generation ${p.product.generation} scores ${Math.round(mine)} for appeal; ${ahead.length === 1 ? `${ahead[0].c.name}'s phone scores` : `${ahead.length} competitors score higher, led by ${ahead[0].c.name} at`} ${Math.round(ahead[0].appeal)}. Appeal counts twice over in every sale. I recommend Design and Performance work now, and the next generation as soon as we can.`,
+                go: { panel: 'product', region: p.homeId, label: 'Open Engineering' },
+                rows: phones.map((x) => ({
+                    name: x.c.isPlayer ? 'You' : x.c.name,
+                    value: `G${x.c.product.generation} · appeal ${Math.round(x.appeal)} · ${Math.round(x.c.product.ageMonths)} mo old`,
+                    me: x.c.isPlayer
+                }))
             });
         return out;
     },
@@ -198,6 +250,23 @@ const DESK: Record<Seat, (state: GameState, p: Company) => Memo[]> = {
                 text: `About ${money(idle)} of our ${money(p.cash)} is more than the business needs to run. The board will notice. I recommend putting it to work: larger department budgets, a factory${state.stock.public ? ', or a dividend' : ''}.`,
                 go: { panel: 'budget', label: 'Adjust budgets' }
             });
+        // Idle fund money being spent on nothing: the CFO names the worst department and the way to stop it.
+        const leaks = (Object.keys(p.funds) as Seat[])
+            .map((seat) => ({ seat, amount: p.leak?.[seat] ?? 0 }))
+            .filter((x) => x.amount > 0)
+            .sort((a, b) => b.amount - a.amount);
+        const leaked = leaks.reduce((sum, x) => sum + x.amount, 0);
+        if (leaked >= RULES.discretionary.memoFloor)
+            out.push({
+                topic: 'discretionary',
+                title: 'Idle budgets are being spent on nothing',
+                text: `Last month the departments spent ${money(leaked)} on discretionary items: travel, agencies, things nobody planned. ${ROLES[leaks[0].seat].dept} is the largest at ${money(leaks[0].amount)}. It happens when a fund holds more than ${RULES.discretionary.bufferMonths} months of what the department costs to run. A department never spends more than ${Math.round(RULES.discretionary.cap * 100)}% of its monthly allowance this way. I recommend lowering those budget shares or taking the money back; a higher Audit level also tightens it.`,
+                go: { panel: 'budget', label: 'Adjust budgets' },
+                rows: leaks.map((x) => ({
+                    name: ROLES[x.seat].dept,
+                    value: `${money(x.amount)} last month · fund holds ${money(p.funds[x.seat])}`
+                }))
+            });
         const seats = (Object.keys(p.funds) as Seat[]).filter(
             (s) => p.funds[s] > M.fundFloor && p.funds[s] > p.lastFunded[s] * M.fundMonths
         );
@@ -272,6 +341,7 @@ export function writeMemos(state: GameState, p: Company, events: GameEvent[]): v
         title: memo.title,
         text: memo.text,
         from: `${officerOf(p, seat)!.name}, ${ROLES[seat].name}`,
-        go: memo.go
+        go: memo.go,
+        rows: memo.rows
     });
 }

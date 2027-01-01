@@ -46,8 +46,7 @@ const SPEEDS = [
     { v: 1, label: '1×', aria: 'Normal speed' },
     { v: 2, label: '2×', aria: 'Double speed' },
     { v: 4, label: '4×', aria: 'Four times speed' },
-    { v: 8, label: '8×', aria: 'Eight times speed' },
-    { v: 16, label: '16×', aria: 'Sixteen times speed' }
+    { v: 8, label: '8×', aria: 'Eight times speed' }
 ];
 </script>
 

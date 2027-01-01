@@ -1,4 +1,4 @@
-import { geoCentroid, geoContains, geoNaturalEarth1, geoPath, type GeoProjection } from 'd3-geo';
+import { geoCentroid, geoContains, geoGraticule, geoNaturalEarth1, geoPath, type GeoProjection } from 'd3-geo';
 import type { Feature, MultiPolygon, Polygon, Position } from 'geojson';
 import { Application, Container, Graphics, Text } from 'pixi.js';
 import { feature, merge } from 'topojson-client';
@@ -6,12 +6,34 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import topology from 'world-atlas/countries-110m.json';
 import { PORTS } from '../data/ports';
 import { regionOfCountry } from '../data/regionMap';
+import { SeaChart } from './seaRoutes';
 
 const WORLD_W = 2000;
 const WORLD_H = 1000;
-const OCEAN = 0x0b1118;
-const NEUTRAL = 0x1f2630;
-const BORDER = 0x0b1118;
+// A control-room look: deep navy sea, land as a matrix of lit dots, cyan line work.
+const OCEAN = 0x041022;
+const NEUTRAL = 0x173049;
+const GLOW = 0x4fd8ff;
+/** Land is drawn as dots on a grid this far apart (in map units), each this wide, over a faint solid fill. */
+const DOT_STEP = 8;
+const DOT_SIZE = 5;
+const LAND_ALPHA = 0.22;
+/** One beat of the rings around the headquarters and the factories, in milliseconds. */
+const PULSE_MS = 2600;
+/** The sea chart ships are routed on: map units per cell, and the canals cut through the land. */
+const CHART_STEP = 4;
+const CANALS: [number, number][][] = [
+    // Panama
+    [
+        [-79.95, 9.6],
+        [-79.5, 8.7]
+    ],
+    // Suez
+    [
+        [32.3, 31.6],
+        [32.6, 29.6]
+    ]
+];
 const MAX_ZOOM = 10;
 const LABEL_ZOOM = 1.7;
 
@@ -28,7 +50,7 @@ export interface CountryLabel {
     /** Always visible, even when zoomed out. */
     pinned: boolean;
     /** A row of coloured dots with a figure each, shown under the label: who holds what here. */
-    shares?: { color: number; text: string }[];
+    shares?: { color: number; text: string; letter?: string }[];
     /** The company's mark before the name: its initial on a badge in its colour. Marks its headquarters. */
     logo?: { color: number; letter: string };
 }
@@ -48,7 +70,7 @@ export interface Flight {
 /** One trip takes this long in real time; the jet then waits before setting off again. Ships never stop. */
 const TRIP_MS = { jet: 5200, ship: 16000 };
 const JET_WAIT_MS = 1400;
-const SEA = 0x7fd1ff;
+const SEA = 0x4fd8ff;
 
 /** The company jet, nose to the right, about 22 screen pixels long. */
 function drawJet(): Graphics {
@@ -139,6 +161,20 @@ function drawFlag(g: Graphics, code: string, x: number, y: number, w: number, h:
                 y + h / 2
             ]).fill(0xd52b1e);
             break;
+        case 'cn':
+            g.rect(x, y, w, h).fill(0xde2910);
+            g.circle(x + w * 0.25, y + h * 0.32, h * 0.18).fill(0xffde00);
+            break;
+        case 'ch':
+            g.rect(x, y, w, h).fill(0xd52b1e);
+            g.rect(x + w * 0.42, y + h * 0.2, w * 0.16, h * 0.6).fill(0xffffff);
+            g.rect(x + w * 0.27, y + h * 0.38, w * 0.46, h * 0.24).fill(0xffffff);
+            break;
+        case 'kr':
+            g.rect(x, y, w, h).fill(0xffffff);
+            g.circle(x + w / 2, y + h / 2, h * 0.28).fill(0xcd2e3a);
+            g.rect(x + w / 2 - h * 0.28, y + h / 2, h * 0.56, h * 0.28).fill(0x0047a0);
+            break;
         case 'se':
             cross(0x006aa7, 0xfecc00);
             break;
@@ -198,6 +234,14 @@ export class WorldMapRenderer {
     private routeLayer = new Graphics();
     private jetLayer = new Container();
     private hqNode = new Container();
+    private hqMarks: Container[] = [];
+    /** Rings that pulse around the headquarters and over each region with a factory. */
+    private pulseLayer = new Container();
+    private pulses: Graphics[] = [];
+    private pulseKey = '';
+    private pulseAt = 0;
+    /** The dots each region is drawn with, tinted along with its fill. */
+    private dots = new Map<string, Graphics>();
     private hqKey = '';
     private centers = new Map<string, [number, number]>();
     private flights: {
@@ -213,7 +257,8 @@ export class WorldMapRenderer {
     }[] = [];
     private flying = true;
     /** The ports each sea lane runs between, worked out once. */
-    private lanes = new Map<string, [number, number][]>();
+    private lanes = new Map<string, { pts: [number, number][]; at: number[]; length: number }>();
+    private chart: SeaChart | null = null;
     private fills = new Map<string, Graphics>();
     private labels = new Map<string, Text>();
     private labelData = new Map<string, CountryLabel>();
@@ -289,8 +334,18 @@ export class WorldMapRenderer {
         );
 
         this.buildGeometry(new Set(playableIds));
-        this.world.addChild(this.selection, this.routeLayer, this.hqNode, this.labelLayer, this.jetLayer);
-        this.app.ticker.add((ticker) => this.fly(ticker.deltaMS));
+        this.world.addChild(
+            this.selection,
+            this.routeLayer,
+            this.pulseLayer,
+            this.hqNode,
+            this.labelLayer,
+            this.jetLayer
+        );
+        this.app.ticker.add((ticker) => {
+            this.fly(ticker.deltaMS);
+            this.pulse(ticker.deltaMS);
+        });
         this.app.stage.addChild(this.world);
 
         this.bindInput(callbacks);
@@ -339,6 +394,23 @@ export class WorldMapRenderer {
         const borders = new Graphics();
         const path = geoPath(this.projection);
         const fillLayer = new Container();
+        // Faint lines of latitude and longitude behind everything.
+        const grid = new Graphics();
+        for (const line of geoGraticule().step([20, 20]).lines()) {
+            const pts = this.project(line.coordinates);
+            if (pts.length < 4) continue;
+            grid.moveTo(pts[0], pts[1]);
+            for (let i = 2; i < pts.length; i += 2) grid.lineTo(pts[i], pts[i + 1]);
+        }
+        grid.stroke({ width: 0.7, color: GLOW, alpha: 0.14 });
+        // Which grid cells are land, read back from a small drawing of each region.
+        const cols = Math.ceil(WORLD_W / DOT_STEP);
+        const rows = Math.ceil(WORLD_H / DOT_STEP);
+        const canvas = document.createElement('canvas');
+        canvas.width = cols;
+        canvas.height = rows;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const dotLayer = new Container();
 
         for (const f of this.features) {
             const id = String(f.id);
@@ -352,7 +424,9 @@ export class WorldMapRenderer {
                 if (!parts.length) continue;
                 for (const part of parts) {
                     g.poly(part, true).fill(0xffffff);
-                    borders.poly(part, true).stroke({ width: 0.6, color: BORDER, alpha: 0.9 });
+                    // A soft wide line under a thin bright one: a glow without a filter.
+                    borders.poly(part, true).stroke({ width: 3, color: GLOW, alpha: 0.08 });
+                    borders.poly(part, true).stroke({ width: 0.7, color: GLOW, alpha: 0.55 });
                     outline.push(part);
                 }
                 for (const hole of rings.slice(1)) {
@@ -367,8 +441,31 @@ export class WorldMapRenderer {
                 }
             }
             g.tint = NEUTRAL;
+            g.alpha = LAND_ALPHA;
             this.fills.set(id, g);
             fillLayer.addChild(g);
+
+            if (ctx) {
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.clearRect(0, 0, cols, rows);
+                ctx.setTransform(1 / DOT_STEP, 0, 0, 1 / DOT_STEP, 0, 0);
+                ctx.beginPath();
+                geoPath(this.projection, ctx)(f);
+                ctx.fill();
+                const land = ctx.getImageData(0, 0, cols, rows).data;
+                const dots = new Graphics();
+                let any = false;
+                for (let y = 0; y < rows; y++)
+                    for (let x = 0; x < cols; x++)
+                        if (land[(y * cols + x) * 4 + 3] > 110) {
+                            dots.circle((x + 0.5) * DOT_STEP, (y + 0.5) * DOT_STEP, DOT_SIZE / 2);
+                            any = true;
+                        }
+                if (any) dots.fill(0xffffff);
+                dots.tint = NEUTRAL;
+                this.dots.set(id, dots);
+                dotLayer.addChild(dots);
+            }
 
             if (playable.has(id) && largest) {
                 const [cx, cy] = path.centroid(largest);
@@ -380,7 +477,7 @@ export class WorldMapRenderer {
                         fontSize: 12,
                         fontWeight: '600',
                         fill: 0xffffff,
-                        stroke: { color: 0x0b1118, width: 3, join: 'round' }
+                        stroke: { color: OCEAN, width: 3, join: 'round' }
                     },
                     resolution: 2
                 });
@@ -397,7 +494,8 @@ export class WorldMapRenderer {
                 this.labelLayer.addChild(label, chips, logo);
             }
         }
-        this.world.addChild(fillLayer, borders);
+        this.world.addChild(grid, fillLayer, dotLayer, borders);
+        this.chart = this.buildChart();
     }
 
     /** Update fills. Ids not listed fall back to the neutral colour. */
@@ -406,6 +504,8 @@ export class WorldMapRenderer {
         for (const [id, g] of this.fills) {
             const next = colors[id] ?? NEUTRAL;
             if (g.tint !== next) g.tint = next;
+            const dots = this.dots.get(id);
+            if (dots && dots.tint !== next) dots.tint = next;
         }
     }
 
@@ -426,7 +526,7 @@ export class WorldMapRenderer {
     private refreshLabels(): void {
         const zoom = this.world.scale.x / this.minScale;
         const inverse = 1 / this.world.scale.x;
-        this.hqNode.scale.set(inverse);
+        for (const m of this.hqMarks) m.scale.set(inverse);
         for (const [id, text] of this.labels) {
             const data = this.labelData.get(id);
             const detailed = zoom >= LABEL_ZOOM;
@@ -465,18 +565,61 @@ export class WorldMapRenderer {
         }
     }
 
-    /** Mark the headquarters city with the company's building and its country's flag; null removes it. */
-    setHq(mark: { at: [number, number]; color: number; letter: string; flag: string } | null): void {
+    /**
+     * Rings that pulse on the map: one around the headquarters city, and one over each region that
+     * has a factory. Drawn once and only moved after that.
+     */
+    setBeacons(hq: [number, number] | null, regions: string[]): void {
         if (!this.ready) return;
-        const key = mark ? `${mark.at}:${mark.color}:${mark.letter}:${mark.flag}` : '';
+        const key = `${hq}|${regions.join(',')}`;
+        if (key === this.pulseKey) return;
+        this.pulseKey = key;
+        for (const old of this.pulseLayer.removeChildren()) old.destroy();
+        const at = hq ? this.projection(hq) : null;
+        const points: { x: number; y: number; big: boolean }[] = [];
+        if (at) points.push({ x: at[0], y: at[1], big: true });
+        for (const id of regions) {
+            const c = this.centers.get(id);
+            if (c) points.push({ x: c[0], y: c[1], big: false });
+        }
+        this.pulses = points.map((p) => {
+            const ring = new Graphics().circle(0, 0, p.big ? 16 : 22).stroke({ width: 2, color: GLOW });
+            ring.position.set(p.x, p.y);
+            this.pulseLayer.addChild(ring);
+            return ring;
+        });
+    }
+
+    /** Each frame: every ring swells and fades, one after another. */
+    private pulse(ms: number): void {
+        if (!this.pulses.length) return;
+        this.pulseAt = (this.pulseAt + ms) % PULSE_MS;
+        const inverse = 1 / this.world.scale.x;
+        this.pulses.forEach((ring, i) => {
+            const t = (this.pulseAt / PULSE_MS + i * 0.37) % 1;
+            ring.scale.set(inverse * (0.35 + t * 1.25));
+            ring.alpha = (1 - t) * 0.55;
+        });
+    }
+
+    /** Mark headquarters cities, each with its company's building and its country's flag. */
+    setHqs(marks: { at: [number, number]; color: number; letter: string; flag: string }[]): void {
+        if (!this.ready) return;
+        const key = marks.map((m) => `${m.at}:${m.color}:${m.letter}:${m.flag}`).join('|');
         if (key === this.hqKey) return;
         this.hqKey = key;
-        const at = mark ? this.projection(mark.at) : null;
-        this.hqNode.visible = !!mark && !!at;
-        if (!mark || !at) return;
-        this.hqNode.position.set(at[0], at[1]);
-        drawHq(this.hqNode, mark.color, mark.letter, mark.flag);
-        this.hqNode.scale.set(1 / this.world.scale.x);
+        for (const old of this.hqNode.removeChildren()) old.destroy({ children: true });
+        this.hqMarks = [];
+        for (const mark of marks) {
+            const at = this.projection(mark.at);
+            if (!at) continue;
+            const node = new Container();
+            node.position.set(at[0], at[1]);
+            drawHq(node, mark.color, mark.letter, mark.flag);
+            node.scale.set(1 / this.world.scale.x);
+            this.hqNode.addChild(node);
+            this.hqMarks.push(node);
+        }
     }
 
     /**
@@ -542,8 +685,54 @@ export class WorldMapRenderer {
         return tag;
     }
 
-    /** Where a sea lane starts and ends: the two regions' ports that lie closest to each other. */
-    private seaLane(from: string, to: string): [number, number][] {
+    /**
+     * The sea chart: every cell of the map that is open water. Drawn small, with all the world's land
+     * on it (not only the regions played), and read back. The two great canals are cut through.
+     */
+    private buildChart(): SeaChart | null {
+        const cols = Math.ceil(WORLD_W / CHART_STEP);
+        const rows = Math.ceil(WORLD_H / CHART_STEP);
+        const canvas = document.createElement('canvas');
+        canvas.width = cols;
+        canvas.height = rows;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return null;
+        ctx.setTransform(1 / CHART_STEP, 0, 0, 1 / CHART_STEP, 0, 0);
+        const path = geoPath(this.projection, ctx);
+        // Blue where the world is, red where the land is.
+        ctx.fillStyle = '#0000ff';
+        ctx.beginPath();
+        path({ type: 'Sphere' });
+        ctx.fill();
+        ctx.fillStyle = '#ff0000';
+        ctx.strokeStyle = '#ff0000';
+        ctx.lineWidth = CHART_STEP * 0.6;
+        ctx.beginPath();
+        path(feature(topology as unknown as Topology, topology.objects.land as never) as never);
+        ctx.fill();
+        ctx.stroke();
+        const px = ctx.getImageData(0, 0, cols, rows).data;
+        const water = new Uint8Array(cols * rows);
+        for (let i = 0; i < water.length; i++) water[i] = px[i * 4 + 2] > 128 && px[i * 4] < 128 ? 1 : 0;
+        for (const [from, to] of CANALS)
+            for (let k = 0; k <= 12; k++) {
+                const at = this.projection([
+                    from[0] + ((to[0] - from[0]) * k) / 12,
+                    from[1] + ((to[1] - from[1]) * k) / 12
+                ]);
+                if (!at) continue;
+                const cx = Math.floor(at[0] / CHART_STEP);
+                const cy = Math.floor(at[1] / CHART_STEP);
+                for (let dy = -1; dy <= 1; dy++)
+                    for (let dx = -1; dx <= 1; dx++)
+                        if (cx + dx >= 0 && cy + dy >= 0 && cx + dx < cols && cy + dy < rows)
+                            water[(cy + dy) * cols + cx + dx] = 1;
+            }
+        return new SeaChart(water, cols, rows, CHART_STEP);
+    }
+
+    /** The sea lane between two regions: the shortest course between their ports that stays at sea. */
+    private seaLane(from: string, to: string): { pts: [number, number][]; at: number[]; length: number } {
         const key = `${from}>${to}`;
         const known = this.lanes.get(key);
         if (known) return known;
@@ -551,15 +740,14 @@ export class WorldMapRenderer {
             const list = (PORTS[id] ?? []).map((p) => this.projection(p)).filter((p): p is [number, number] => !!p);
             return list.length ? list : [this.centers.get(id)!];
         };
-        let best: [number, number][] = [];
-        let shortest = Infinity;
-        for (const a of ports(from))
-            for (const b of ports(to)) {
-                const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-                if (d < shortest) [shortest, best] = [d, [a, b]];
-            }
-        this.lanes.set(key, best);
-        return best;
+        // With no way through by sea, fall back to a straight line between the two regions.
+        const pts = this.chart?.route(ports(from), ports(to)) ?? [ports(from)[0], ports(to)[0]];
+        const at = [0];
+        for (let i = 1; i < pts.length; i++)
+            at.push(at[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        const lane = { pts, at, length: at[at.length - 1] };
+        this.lanes.set(key, lane);
+        return lane;
     }
 
     /**
@@ -567,9 +755,20 @@ export class WorldMapRenderer {
      * the sea lane bows the other way, so the two never sit on top of each other.
      */
     private along(kind: Flight['kind'], from: string, to: string, t: number): { x: number; y: number; angle: number } {
-        const [[ax, ay], [bx, by]] =
-            kind === 'ship' ? this.seaLane(from, to) : [this.centers.get(from)!, this.centers.get(to)!];
-        const bow = Math.hypot(bx - ax, by - ay) * (kind === 'jet' ? 0.22 : -0.16);
+        if (kind === 'ship') {
+            // A ship keeps to its lane: find the leg it is on and how far along that.
+            const lane = this.seaLane(from, to);
+            const d = t * lane.length;
+            let i = 1;
+            while (i < lane.at.length - 1 && lane.at[i] < d) i++;
+            const [px, py] = lane.pts[i - 1];
+            const [qx, qy] = lane.pts[i];
+            const leg = lane.at[i] - lane.at[i - 1] || 1;
+            const u = Math.min(1, Math.max(0, (d - lane.at[i - 1]) / leg));
+            return { x: px + (qx - px) * u, y: py + (qy - py) * u, angle: Math.atan2(qy - py, qx - px) };
+        }
+        const [[ax, ay], [bx, by]] = [this.centers.get(from)!, this.centers.get(to)!];
+        const bow = Math.hypot(bx - ax, by - ay) * 0.22;
         const cx = (ax + bx) / 2;
         const cy = (ay + by) / 2 - bow;
         const u = 1 - t;
@@ -589,11 +788,21 @@ export class WorldMapRenderer {
             const route = `${f.kind}:${f.from}>${f.to}`;
             if (drawn.has(route)) continue;
             drawn.add(route);
-            for (let i = 1; i < 28; i++) {
-                const p = this.along(f.kind, f.from, f.to, i / 28);
+            // A soft glowing line, with brighter dots along it. A sea lane winds, so it is drawn from more points,
+            // and its dots are spaced by distance so a long lane is not sparser than a short one.
+            const n = f.kind === 'ship' ? Math.max(28, Math.round(this.seaLane(f.from, f.to).length / 9)) : 28;
+            const start = this.along(f.kind, f.from, f.to, 0);
+            this.routeLayer.moveTo(start.x, start.y);
+            for (let i = 1; i <= n; i++) {
+                const p = this.along(f.kind, f.from, f.to, i / n);
+                this.routeLayer.lineTo(p.x, p.y);
+            }
+            this.routeLayer.stroke({ width: r * 3.2, color: GLOW, alpha: f.kind === 'jet' ? 0.16 : 0.1 });
+            for (let i = 1; i < n; i++) {
+                const p = this.along(f.kind, f.from, f.to, i / n);
                 this.routeLayer
                     .circle(p.x, p.y, r)
-                    .fill({ color: f.kind === 'jet' ? 0xffffff : SEA, alpha: f.kind === 'jet' ? 0.45 : 0.3 });
+                    .fill({ color: f.kind === 'jet' ? 0xffffff : SEA, alpha: f.kind === 'jet' ? 0.6 : 0.45 });
             }
         }
     }
@@ -620,17 +829,33 @@ export class WorldMapRenderer {
     }
 
     /** A dark pill under the label with a dot in each company's colour and its figure. */
-    private drawChips(box: Container, shares: { color: number; text: string }[]): void {
+    private drawChips(box: Container, shares: { color: number; text: string; letter?: string }[]): void {
         for (const old of box.removeChildren()) old.destroy();
         if (!shares.length) return;
         const row = new Container();
         let x = 0;
         for (const s of shares) {
             // Ringed in white, so the leader's dot still shows on a region filled with its own colour.
-            const dot = new Graphics()
-                .circle(x + 5, 0, 5)
-                .fill(s.color)
-                .stroke({ width: 1.5, color: 0xffffff });
+            // A company shows its mark, its letter on a badge; anything else is a plain dot.
+            const dot = s.letter
+                ? new Graphics()
+                      .roundRect(x - 1, -6, 12, 12, 3)
+                      .fill(s.color)
+                      .stroke({ width: 1.2, color: 0xffffff })
+                : new Graphics()
+                      .circle(x + 5, 0, 5)
+                      .fill(s.color)
+                      .stroke({ width: 1.5, color: 0xffffff });
+            if (s.letter) {
+                const mark = new Text({
+                    text: s.letter,
+                    style: { fontFamily: FONT, fontSize: 9, fontWeight: '800', fill: 0xffffff },
+                    resolution: 2
+                });
+                mark.anchor.set(0.5);
+                mark.position.set(x + 5, 0);
+                row.addChild(dot, mark);
+            }
             const text = new Text({
                 text: s.text,
                 style: { fontFamily: FONT, fontSize: 11, fontWeight: '600', fill: 0xffffff },
@@ -638,7 +863,8 @@ export class WorldMapRenderer {
             });
             text.anchor.set(0, 0.5);
             text.position.set(x + 14, 0);
-            row.addChild(dot, text);
+            if (!s.letter) row.addChild(dot);
+            row.addChild(text);
             x += 14 + text.width + 10;
         }
         const width = x - 10;
@@ -653,7 +879,10 @@ export class WorldMapRenderer {
         const outline = this.selectedId ? this.outlines.get(this.selectedId) : undefined;
         if (!outline) return;
         const width = 2 / this.world.scale.x;
-        for (const part of outline) this.selection.poly(part, true).stroke({ width, color: 0xffffff });
+        for (const part of outline) {
+            this.selection.poly(part, true).stroke({ width: width * 3, color: GLOW, alpha: 0.25 });
+            this.selection.poly(part, true).stroke({ width, color: 0xffffff });
+        }
     }
 
     private resize(reset = false): void {

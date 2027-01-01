@@ -18,6 +18,11 @@ export function num(n: number): string {
     return Math.round(n).toLocaleString('en-US');
 }
 
+/** The letter on a company's badge: the first letter or digit of its name. */
+export function initial(name: string): string {
+    return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? 'C').toUpperCase();
+}
+
 export function dateLabel(month: number): string {
     return `${MONTHS[month % 12]} ${START_YEAR + Math.floor(month / 12)}`;
 }

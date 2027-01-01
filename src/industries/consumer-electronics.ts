@@ -223,6 +223,9 @@ export const RULES = {
         severanceMonths: STAFF.severanceMonths,
         layoffBoard: STAFF.layoffBoardPenalty,
         maxParallel: STAFF.maxParallelProjects,
+        /** People's worth of work a chief does alone on a team with nobody free, and how many projects they run that way. */
+        officerCrew: 1,
+        officerProjects: 1,
         skillSpeed: STAFF.skillSpeed
     },
 
@@ -265,6 +268,25 @@ export const RULES = {
     },
 
     /**
+     * Discretionary spending: money left idle in a department's fund gets spent. Each month a fund
+     * spends `rate` of what it holds beyond `bufferMonths` of the department's running costs (never
+     * less than `floor`), as real cash with nothing to show for it, and never more than `cap` of what
+     * the fund was paid that month: a careless budget wastes part of the allowance, not all of it. Every Audit level takes `perAudit`
+     * off the rate and a settled CFO takes `cfo` off, down to `minFactor` of it. Nothing is spent this
+     * way in the first `graceMonths`. The CFO writes about it once it passes `memoFloor` a month.
+     */
+    discretionary: {
+        rate: 0.1,
+        cap: 0.1,
+        bufferMonths: 3,
+        floor: 500_000,
+        graceMonths: 12,
+        perAudit: 0.2,
+        cfo: 0.2,
+        minFactor: 0.2,
+        memoFloor: 20_000
+    },
+    /**
      * The year-end close. The books close `baseMonths` after the year ends, less the months each
      * of these saves, and never sooner than `minMonths`. At `stopSpeed` or slower the clock stops
      * and the dashboard opens; faster than that it is only posted. A decision left unanswered for
@@ -278,7 +300,7 @@ export const RULES = {
         team: 1,
         skilled: 1,
         minMonths: 1,
-        stopSpeed: 16,
+        stopSpeed: 8,
         decisionMonths: 3
     },
 
@@ -295,6 +317,8 @@ export const RULES = {
         /** Phone age (months) at which the CTO asks for a successor, and for operating system work. */
         phoneAge: 18,
         osAge: 12,
+        /** A rival's phone this many appeal points ahead of ours is worth a memo from the CTO. */
+        appealGap: 2,
         /** Demand over sales by this factor: the COO asks for capacity. */
         shortfall: 1.1,
         /** Monthly freight into one region that makes a local factory worth raising. */
