@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
 import { FUNDS } from '../data/initiatives';
-import { FUND_IDS, moveFundsBlocker, totalShare } from '../engine/budget';
+import { defaultStartFunds, FUND_IDS, moveFundsBlocker, totalShare } from '../engine/budget';
 import { payroll } from '../engine/staff';
 import { marketingCost } from '../engine/market';
 import type { DeptBudgets, Seat } from '../engine/types';
@@ -21,7 +21,7 @@ const draft = reactive<DeptBudgets>(
 );
 
 /** Day one only: dollars of the starting cash handed to each department. */
-const start = reactive<DeptBudgets>({ ...RULES.startFunds });
+const start = reactive<DeptBudgets>(defaultStartFunds(p.value.cash));
 const startTotal = computed(() => FUND_IDS.reduce((sum, d) => sum + start[d], 0));
 const reserve = computed(() => p.value.cash - startTotal.value);
 

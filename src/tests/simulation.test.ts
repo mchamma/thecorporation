@@ -58,6 +58,7 @@ import { refreshedAge } from '../engine/product';
 import { agingRate, annualInterestRate, trackAppeal } from '../engine/tracks';
 import { freeCash } from '../engine/budget';
 import { writeMemos } from '../engine/memos';
+import { closeLag } from '../engine/books';
 import type { Company, GameEvent, GameState } from '../engine/types';
 import { RULES } from '../industries/consumer-electronics';
 import { botTurn, runBot } from './bot';
@@ -204,14 +205,18 @@ describe('simulation', () => {
         const shares = { growth: 0.3, product: 0.05, operations: 0.1, legal: 0.02, governance: 0.01 };
         // Day one: the funds are a split of the real starting cash, and cannot add up to more than it.
         const start = { growth: 2_000_000, product: 400_000, operations: 900_000, legal: 200_000, governance: 100_000 };
-        expect(applyCommand(s, { type: 'setBudgets', shares, start: { ...start, growth: 3_500_000 } }).ok).toBe(false);
+        expect(
+            applyCommand(s, { type: 'setBudgets', shares, start: { ...start, growth: RULES.playerCash.normal } }).ok
+        ).toBe(false);
         s = applyCommand(s, { type: 'setBudgets', shares, start }).state;
         expect(s.budgetDue).toBe(false);
         expect(getPlayer(s).funds).toEqual(start);
         expect(getPlayer(s).cash).toBe(RULES.playerCash.normal);
         // A fund can be raised later by any amount you have in cash, and lowered again.
-        expect(freeCash(getPlayer(s))).toBe(1_400_000);
-        expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 5_100_000 }).ok).toBe(false);
+        expect(freeCash(getPlayer(s))).toBe(RULES.playerCash.normal - 3_600_000);
+        expect(
+            applyCommand(s, { type: 'moveFunds', dept: 'product', amount: RULES.playerCash.normal + 100_000 }).ok
+        ).toBe(false);
         expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 3_600_000 }).ok).toBe(true);
         s = applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 100_000 }).state;
         expect(getPlayer(s).funds.product).toBe(500_000);
@@ -532,7 +537,13 @@ describe('a consulting firm', () => {
         p.cash = 50_000_000;
         p.funds.product = 50_000_000;
         p.staff['product@hq'] = 40;
+        p.completed.design = 1;
+        // Planned without the head start design work gives, so the job is a whole number of months.
+        const N = RULES.newModel as { designSpeed: number };
+        const speed = N.designSpeed;
+        N.designSpeed = 0;
         s = applyCommand(s, { type: 'startInitiative', defId: 'nextgen' }).state;
+        N.designSpeed = speed;
         p = getPlayer(s);
         const a = p.active.find((x) => x.defId === 'nextgen')!;
         const offer = firmOffer(p, a)!;
@@ -596,7 +607,12 @@ describe('a new phone generation', () => {
         p.cash = 50_000_000;
         p.funds.product = 50_000_000;
         p.staff['product@hq'] = 40;
+        // A new phone starts from design work on the current one, and more of it makes the job quicker.
+        expect(initiativeBlocker(p, 'nextgen')).toMatch(/Product design level 1/);
+        const slow = actionPlan(p, 'nextgen').months;
+        p.completed.design = 1;
         expect(initiativeBlocker(p, 'nextgen')).toBeNull();
+        expect(actionPlan(p, 'nextgen').months).toBeCloseTo(slow * (1 - RULES.newModel.designSpeed));
         p.completed.nextgen = 2;
         const third = initiativeCost(p, 'nextgen');
         p.completed.nextgen = 7;
@@ -1314,6 +1330,91 @@ describe('regional supply', () => {
         expect(q.markets.eu.produced).toBeGreaterThan(0);
         expect(q.markets.eu.units).toBeGreaterThan(0);
         expect(q.markets.eu.shipped).toBe(0);
+    });
+
+    it('lets a line be ordered for a factory still under construction, and opens it with the factory', () => {
+        let s = createGame({ seed: 5, homeId: 'na' });
+        let q = getPlayer(s);
+        q.cash = 50_000_000;
+        const F = RULES.supply.factory;
+        const before = { factories: q.markets.na.factories, lines: q.markets.na.lines };
+        // Fill what is already here, so the only room left is in the factory being built.
+        q.markets.na.lines = before.factories * F.maxLines;
+        const full = q.markets.na.lines;
+        if (before.factories) expect(initiativeBlocker(q, 'line', 'na')).toMatch(/build another/);
+        s = applyCommand(s, { type: 'startInitiative', defId: 'factory', countryId: 'na' }).state;
+        expect(initiativeBlocker(getPlayer(s), 'line', 'na')).toBeNull();
+        const line = applyCommand(s, { type: 'startInitiative', defId: 'line', countryId: 'na' });
+        expect(line.error).toBeUndefined();
+        s = line.state;
+        // The line is quicker to build than the factory: it waits rather than opening with nowhere to go.
+        for (let i = 0; i < 4; i++) s = tick(s).state;
+        q = getPlayer(s);
+        expect(q.markets.na.factories).toBe(before.factories);
+        expect(q.markets.na.lines).toBe(full);
+        expect(q.active.some((x) => x.defId === 'line')).toBe(true);
+        for (let i = 0; i < 4; i++) s = tick(s).state;
+        q = getPlayer(s);
+        expect(q.markets.na.factories).toBe(before.factories + 1);
+        expect(q.markets.na.lines).toBe(full + F.includedLines + 1);
+        expect(q.active.some((x) => x.defId === 'line')).toBe(false);
+    });
+});
+
+describe('the year-end close', () => {
+    it('closes the books some months after the year ends, sooner with a CFO and an ERP system', () => {
+        let s = newCompany({ seed: 21, homeId: 'na' });
+        const C = RULES.close;
+        getPlayer(s).officers = {};
+        expect(closeLag(getPlayer(s))).toBe(C.baseMonths);
+        for (let i = 0; i < 12; i++) s = tick(s).state;
+        getPlayer(s).officers = {};
+        expect(s.books).toEqual({ year: 1, due: 12 + closeLag(getPlayer(s)) });
+        expect(s.closed).toBeUndefined();
+        const due = s.books!.due;
+        while (s.month < due) {
+            getPlayer(s).officers = {};
+            s = tick(s).state;
+        }
+        expect(s.closed).toMatchObject({ year: 1, month: due });
+        expect(s.log.some((e) => e.title === 'Books closed for year 0' && e.go?.panel === 'report')).toBe(true);
+        // An ERP system takes a month off the next close.
+        const q = getPlayer(s);
+        q.officers = {};
+        const before = closeLag(q);
+        q.completed.audit = 1;
+        expect(closeLag(q)).toBe(Math.max(C.minMonths, before - C.erp));
+        expect(C.baseMonths).toBe(6);
+    });
+
+    it('leaves a decision waiting when asked to, and settles it with the cautious option after a while', () => {
+        let s = newCompany({ seed: 22, homeId: 'na' });
+        for (let i = 0; i < 5; i++) s = tick(s).state;
+        const ask = (): GameState => {
+            const c = structuredClone(s);
+            c.pending = {
+                id: 'tradeshow',
+                title: 'A test decision',
+                text: '',
+                amount: 0,
+                since: c.month,
+                options: [
+                    { label: 'Yes', desc: '' },
+                    { label: 'No', desc: '' }
+                ]
+            };
+            return c;
+        };
+        // Without deferral it is settled at the next month, as before.
+        expect(tick(ask()).state.pending?.title).not.toBe('A test decision');
+        let d = ask();
+        for (let i = 0; i < RULES.close.decisionMonths - 1; i++) {
+            d = tick(d, [], { defer: true }).state;
+            expect(d.pending?.title).toBe('A test decision');
+        }
+        d = tick(d, [], { defer: true }).state;
+        expect(d.pending?.title).not.toBe('A test decision');
+        expect(d.log.some((e) => e.title === 'Decided for you: A test decision')).toBe(true);
     });
 });
 

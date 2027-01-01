@@ -1,6 +1,6 @@
 import FIRMS from '../rules/firms.json';
 import { COUNTRY_BY_ID } from '../data/countries';
-import { factoryCost, lineCost, lineSlots, syncCapacity } from './factory';
+import { factoriesComing, factoryCost, lineCost, lineRoom, lineSlots, syncCapacity } from './factory';
 import { refreshedAge } from './product';
 import { boost, emptySeats, ROLES, seatOf, vacancyBlocker } from './officers';
 import {
@@ -124,7 +124,10 @@ export function actionPlan(
         const months = isRefit(company, defId)
             ? Math.max(1, Math.ceil(next.duration * RULES.newModel.refitTime))
             : next.duration;
-        return { skill: next.skill, people: next.people, months: months * quick(next.skill) };
+        // Design work on the current phone carries into its successor.
+        const carried =
+            company.isPlayer && defId === 'nextgen' ? 1 - RULES.newModel.designSpeed * lvl(company, 'design') : 1;
+        return { skill: next.skill, people: next.people, months: months * quick(next.skill) * carried };
     }
     const faster = def.id === 'entry' && entryCompliance(company) >= 3;
     const months = faster ? Math.max(1, def.duration - 1) : def.duration;
@@ -184,10 +187,12 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
     if (def.id === 'factory' || def.id === 'line') {
         if (!company.isPlayer) return 'Not available';
         const m = company.markets[countryId!];
-        const coming = company.active.filter((a) => a.defId === 'line' && a.countryId === countryId).length;
-        if (def.id === 'line' && !m.factories) return 'Build a factory here first';
-        if (def.id === 'line' && m.lines + coming >= lineSlots(company, countryId!))
-            return 'Every factory here is full: build another';
+        const building = factoriesComing(company, countryId!);
+        if (def.id === 'line' && !m.factories && !building) return 'Build a factory here first';
+        if (def.id === 'line' && lineRoom(company, countryId!) <= 0)
+            return building
+                ? 'Every factory here is full, the one being built included'
+                : 'Every factory here is full: build another';
     }
     const where = def.scope === 'country' || regional ? countryId : undefined;
     if (company.active.some((a) => a.defId === defId && a.countryId === where)) return 'Already in progress';
@@ -199,6 +204,8 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
     // The team must be skilled enough for the level, and can only split itself so many ways. Its size
     // decides how long the work takes, not whether it can start.
     if (company.isPlayer) {
+        if (defId === 'nextgen' && lvl(company, 'design') < RULES.newModel.needsDesign)
+            return `Needs Product design level ${RULES.newModel.needsDesign} first: a new phone starts from design work`;
         const team = teamFor(company, defId, where);
         const { skill } = actionPlan(company, defId, countryId);
         if (skillOf(company, team) < skill)
@@ -530,6 +537,12 @@ function capacityAdditionFor(cost: number, company: Company, regionId: string): 
     return Math.round(cost / (CAPACITY_UNIT_COST * expansionFactor(company, regionId) * lean));
 }
 
+/** A finished line with no finished factory to go into yet. */
+export function lineWaits(company: Company, a: ActiveInitiative): boolean {
+    const r = a.countryId ?? company.homeId;
+    return company.markets[r].lines >= lineSlots(company, r);
+}
+
 export function progressInitiatives(state: GameState, events: GameEvent[]): void {
     for (const company of state.companies) {
         if (company.bankrupt) continue;
@@ -538,7 +551,11 @@ export function progressInitiatives(state: GameState, events: GameEvent[]): void
         const crews = company.active.map((a) => crewFor(company, a));
         company.active.forEach((a, i) => (a.work -= crews[i]));
         for (const a of company.active) {
-            if (a.work <= 1e-6) {
+            if (a.work <= 1e-6 && a.defId === 'line' && lineWaits(company, a)) {
+                // Ordered ahead for a factory still going up: it opens when the factory does.
+                a.work = 0;
+                remaining.push(a);
+            } else if (a.work <= 1e-6) {
                 // The firm that worked on it takes a break before its next job.
                 if (a.firm && company.isPlayer)
                     (company.firmRest ??= {})[firmKey(company, a)] = RULES.firm.restMonths + 1;

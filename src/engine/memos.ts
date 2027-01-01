@@ -215,6 +215,35 @@ const DESK: Record<Seat, (state: GameState, p: Company) => Memo[]> = {
 
 const SEATS = Object.keys(DESK) as Seat[];
 
+/** How each chief officer describes the job on their first day. */
+const FIRST_DAY: Record<Seat, string> = {
+    growth: 'My job is to get the phone known and on sale: advertising first, then sales channels to send buyers to.',
+    product:
+        'My job is to keep the phone ahead: design and performance now, and the next generation before this one is two years old.',
+    operations:
+        'My job is to make sure we can build what we sell: I will watch the factory and ask for lines before we sell out.',
+    legal: 'My job is to keep scrutiny down and to answer every case before its deadline.',
+    governance: 'My job is to keep the books, the funds and our credit in order, and to close each year quickly.'
+};
+
+/** A new officer's first memo: thanks for the seat, and what they would do first. */
+export function welcomeMemo(state: GameState, p: Company, seat: Seat): GameEvent {
+    const o = officerOf(p, seat)!;
+    const ideas = DESK[seat](state, p).slice(0, 3);
+    const first = ideas.length
+        ? ` My first ${ideas.length === 1 ? 'recommendation' : 'recommendations'}: ${ideas.map((m, i) => `(${i + 1}) ${m.title}`).join(', ')}.`
+        : ' I see nothing urgent today; I will write when I do.';
+    return {
+        month: state.month,
+        kind: 'good',
+        cat: 'memo',
+        title: `Thank you for hiring me`,
+        text: `Thank you for hiring me as your ${ROLES[seat].name}. ${FIRST_DAY[seat]}${first}`,
+        from: `${o.name}, ${ROLES[seat].name}`,
+        go: ideas[0]?.go
+    };
+}
+
 /**
  * At most one memo a month, from the officer who has been quiet longest. An officer still settling
  * in writes nothing, and nobody raises the same subject twice within a year.

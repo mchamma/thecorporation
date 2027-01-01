@@ -48,7 +48,7 @@ const rows = computed(() => {
             price: Math.round(c.markets[id].price * modifierProduct(s, 'price', id, c.id))
         }));
     const rest = Math.max(0, 1 - list.reduce((sum, r) => sum + r.share, 0));
-    return [...list, { name: 'Local brands & unserved', color: '#5a6675', share: rest, price: 0 }];
+    return [...list, { name: 'Local brands & non-buyers', color: '#5a6675', share: rest, price: 0 }];
 });
 
 /**

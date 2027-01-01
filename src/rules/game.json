@@ -1,7 +1,8 @@
 {
     "start": {
         "cash": 4000000,
-        "playerCash": { "easy": 5000000, "normal": 5000000, "hard": 4000000 },
+        "playerCash": { "easy": 10000000, "normal": 10000000, "hard": 4000000 },
+        "playerPhoneAge": 0,
         "shares": 16000000,
         "sharePrice": 0.25,
         "homeAwareness": 0,

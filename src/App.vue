@@ -10,7 +10,6 @@ import EventDialog from './components/EventDialog.vue';
 import FinancePanel from './components/FinancePanel.vue';
 import GameHud from './components/GameHud.vue';
 import ShareDialog from './components/ShareDialog.vue';
-import WarningDialog from './components/WarningDialog.vue';
 import WorldMap from './components/WorldMap.vue';
 import { COUNTRIES, COUNTRY_BY_ID } from './data/countries';
 import { DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
@@ -18,9 +17,18 @@ import { HOME_OPTIONS, RULES } from './industries/consumer-electronics';
 import { alerts as alertsOf, type Alert } from './engine/alerts';
 import { timesCompleted } from './engine/initiatives';
 import { isMemo, NEWS_CATS, newsCat } from './engine/news';
-import type { MemoLink, NewsCat } from './engine/types';
+import type { NewsCat } from './engine/types';
 import { fightOdds, lossBill, SCRUTINY_KINDS } from './engine/scrutiny';
-import { isFinanceTeam, projectEta, skillOf, SKILLS, teamDept, teamRegion, TOP_SKILL } from './engine/staff';
+import {
+    isFinanceTeam,
+    programmeFor,
+    projectEta,
+    skillOf,
+    SKILLS,
+    teamDept,
+    teamRegion,
+    TOP_SKILL
+} from './engine/staff';
 import { useGameStore } from './stores/game';
 import { dateLabel, money } from './utils/format';
 
@@ -64,18 +72,6 @@ watch(
     },
     { immediate: true }
 );
-/** A memo's button: open the screen its writer points at. */
-function follow(go: MemoLink) {
-    if (go.panel === 'projects') {
-        game.entryRegion = go.region ?? null;
-        game.panel = 'projects';
-    } else if (go.panel === 'finance' || go.panel === 'budget' || go.panel === 'report' || go.panel === 'news') {
-        game.focus = go.tile ?? '';
-        // The cases: major ones are in the Memos, the rest in the News.
-        if (go.panel === 'news') game.panel = majorCount.value ? 'memos' : 'news';
-        else game.panel = go.panel;
-    } else game.openDept(go.panel, go.region ?? game.player!.homeId, go.tile ?? '');
-}
 const newsCount = (cat: NewsCat) => allNews.value.filter((e) => e.cat === cat).length;
 const catOf = (cat: NewsCat) => NEWS_CATS.find((c) => c.id === cat)!;
 const active = computed(() => game.player?.active ?? []);
@@ -93,7 +89,7 @@ const trainings = computed(() => {
         const dept = DEPTS.find((d) => d.id === teamDept(key))!;
         return {
             key,
-            name: `${isFinanceTeam(key) ? 'Finance' : dept.name} training`,
+            name: `${isFinanceTeam(key) ? 'Finance' : dept.name}: ${programmeFor(key, skillOf(p, key) + 1).course}`,
             code: COUNTRY_BY_ID[teamRegion(key)]?.code ?? '',
             to: next.name,
             left,
@@ -106,7 +102,10 @@ const alerts = computed(() => (game.state && game.player ? alertsOf(game.state, 
 function openAlert(a: Alert) {
     const d = DEPTS.find((x) => x.id === a.panel);
     if (d) game.openDept(d.id, a.region ?? game.player!.homeId, a.focus);
-    else game.panel = a.panel;
+    else {
+        game.focus = a.focus ?? '';
+        game.panel = a.panel;
+    }
 }
 /** Tapping a running action opens the offer to bring a consulting firm in on it. */
 function openProject(a: (typeof active.value)[number]) {
@@ -141,8 +140,12 @@ const shownClaims = computed(() => claims.value.filter((c) => !!c.major === memo
 function answerClaim(uid: number, settle: boolean) {
     game.command({ type: 'answerClaim', uid, settle });
 }
-function openClaim(c: { uid: number; countryId?: string }) {
-    game.openDept('governance', c.countryId ?? game.player!.homeId, `claim:${c.uid}`);
+function openClaim(c: { uid: number; countryId?: string; kind: string }) {
+    // An audit issue is on Finance's docket; the rest are on Legal's.
+    if (c.kind === 'auditors') {
+        game.focus = `claim:${c.uid}`;
+        game.panel = 'finance';
+    } else game.openDept('governance', c.countryId ?? game.player!.homeId, `claim:${c.uid}`);
 }
 const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
 /** Name of a running project; tracks show the level being built. */
@@ -302,7 +305,6 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
         <DepartmentPanel v-if="dept" :dept="dept" :finance="finance" />
         <BudgetDialog v-if="game.state.status === 'playing' && (game.state.budgetDue || game.panel === 'budget')" />
         <EventDialog />
-        <WarningDialog />
         <FinancePanel v-if="game.panel === 'report'" />
         <ShareDialog v-if="game.panel === 'share'" />
         <CeoDialog v-if="game.panel === 'ceo'" />
@@ -383,7 +385,7 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
                     <b>{{ e.title }}</b>
                     <span>{{ e.text }}</span>
                     <small v-if="e.from" class="from">— {{ e.from }}</small>
-                    <button v-if="e.go" class="btn memo-go" @click="follow(e.go)">{{ e.go.label }} ›</button>
+                    <button v-if="e.go" class="btn memo-go" @click="game.follow(e.go)">{{ e.go.label }} ›</button>
                 </div>
             </div>
         </div>

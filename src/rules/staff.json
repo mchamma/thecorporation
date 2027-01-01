@@ -7,7 +7,10 @@
     "layoffBoardPenalty": 1,
     "maxParallelProjects": 3,
     "skillSpeed": 0.1,
-    "entryDraw": { "operations": 3, "governance": 2 },
+    "entryDraw": {
+        "operations": 3,
+        "governance": 2
+    },
     "skills": [
         {
             "name": "Entry Level",
@@ -28,6 +31,68 @@
             "trainingMonths": 4
         }
     ],
+    "programmes": {
+        "growth": [
+            {
+                "course": "Brand and digital bootcamp",
+                "about": "Campaign labs with an agency: targeting, creative testing and pitching to retailers.",
+                "title": "Brand specialists"
+            },
+            {
+                "course": "Go-to-market masterclass",
+                "about": "Taught by veteran launch directors: national campaigns, channel negotiations and store design.",
+                "title": "Launch directors"
+            }
+        ],
+        "product": [
+            {
+                "course": "Hardware design residency",
+                "about": "Engineers rotate through camera, battery and materials labs at a component maker.",
+                "title": "Certified engineers"
+            },
+            {
+                "course": "Platform architecture fellowship",
+                "about": "A fellowship in chip design and operating-system architecture, with a thesis built on your own phone.",
+                "title": "Principal engineers"
+            }
+        ],
+        "operations": [
+            {
+                "course": "Lean manufacturing certification",
+                "about": "Shop-floor training in lean production, supplier quality and line changeovers.",
+                "title": "Lean practitioners"
+            },
+            {
+                "course": "Plant leadership programme",
+                "about": "Running a factory end to end: capacity planning, automation and freight contracts.",
+                "title": "Plant leaders"
+            }
+        ],
+        "governance": [
+            {
+                "course": "Regulatory compliance certification",
+                "about": "Product safety, privacy and trade rules, region by region, with mock inspections.",
+                "title": "Compliance counsel"
+            },
+            {
+                "course": "Trial advocacy programme",
+                "about": "Mock trials and settlement negotiations, coached by senior litigators.",
+                "title": "Senior litigators"
+            }
+        ],
+        "finance": [
+            {
+                "course": "Management accounting certification",
+                "about": "Budgeting, costing and month-end closes, examined by a professional body.",
+                "title": "Certified accountants"
+            },
+            {
+                "course": "Corporate finance programme",
+                "about": "Treasury, audit and capital markets: what lenders and investors look for.",
+                "title": "Finance controllers"
+            }
+        ]
+    },
     "projects": {
         "salesPerScale": {
             "growth": 1500000,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { HQ_CITIES } from '../data/hq';
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { effectiveAwareness, effectiveReach, isPrimed, marketPhase } from '../engine/market';
 import { WorldMapRenderer, type CountryLabel, type Flight } from '../rendering/worldMap';
@@ -146,6 +147,9 @@ function update() {
     }
     renderer.setColors(colors);
     renderer.setLabels(labels);
+    // The headquarters city: the company's building, under its country's flag.
+    const city = p.hq ? HQ_CITIES[p.hq] : undefined;
+    renderer.setHq(city ? { at: city.at, color: p.color, letter: initial(p.name), flag: city.flag } : null);
     flights();
 }
 

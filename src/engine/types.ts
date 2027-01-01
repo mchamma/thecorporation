@@ -365,6 +365,8 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 export interface PendingDecision {
     /** A `verdict` only reports how a contested case ended: there is nothing to choose. */
     id: 'recall' | 'retailer' | 'tradeshow' | 'scrutiny' | 'verdict' | 'milestone' | 'officer_raise' | 'officer_offer';
+    /** Month it was raised: left waiting on the dashboard, it is settled for you after a while. */
+    since?: number;
     /** For officer decisions: whose seat. */
     dept?: Seat;
     /** For scrutiny cases: who brought it. */
@@ -467,6 +469,10 @@ export interface GameState {
     demand: Record<string, number>;
     modifiers: Modifier[];
     pending: PendingDecision | null;
+    /** The fiscal year whose books are being closed, and the month they will be. */
+    books?: { year: number; due: number };
+    /** The last fiscal year closed: when, and how many months after the year ended. */
+    closed?: { year: number; month: number; took: number };
     /** Board warning waiting to be acknowledged, and the record of those already given. */
     warning: AdvisorWarning | null;
     advisor: { fired: WarningKind[]; streaks: Partial<Record<WarningKind, number>> };

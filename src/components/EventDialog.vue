@@ -16,7 +16,7 @@ const o = computed(() => game.objectives!);
 </script>
 
 <template>
-    <div v-if="pending || over" class="modal-back">
+    <div v-if="over" class="modal-back">
         <div v-if="over" class="modal narrow" role="alertdialog" aria-label="Game over">
             <h2>{{ s.status === 'won' ? '🏆 Victory' : '📉 Game over' }}</h2>
             <p>{{ s.endReason }}</p>

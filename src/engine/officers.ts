@@ -312,6 +312,8 @@ export function updateOfficers(state: GameState, company: Company, events: GameE
     }
     const deserving = seated.filter((d) => {
         const o = officerOf(company, d)!;
+        // Nobody reopens their contract in their first year in the seat.
+        if (state.month - o.since < E.raiseAfterTenure) return false;
         return o.pay !== 'above' && (o.pay === 'below' || company.profitStreak >= E.raiseAfterProfitMonths);
     });
     if (deserving.length && nextRandom(state) < E.raiseChance) {

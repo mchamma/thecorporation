@@ -1,6 +1,7 @@
 import { COUNTRIES } from '../data/countries';
 import { INITIATIVE_BY_ID, TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
+import STAFF from '../rules/staff.json';
 import { budgetLeft, spendFrom } from './budget';
 import { allFactoryWorkers, allShiftWages } from './factory';
 import { noteLayoff, officerOf, officerSalary, ROLES, seatOf, vacancyBlocker } from './officers';
@@ -332,6 +333,15 @@ export function skillOf(company: Company, key: string): number {
 export function skillSaving(company: Company, key: string, needed: number): number {
     return Math.max(0, skillOf(company, key) - needed) * S.skillSpeed;
 }
+/** A team's training programmes, one per skill step: the course, what it covers, and what its graduates are called. */
+export function programmeFor(key: string, toSkill: number): { course: string; about: string; title: string } {
+    const list = STAFF.programmes[isFinanceTeam(key) ? 'finance' : teamDept(key)];
+    return list[Math.min(list.length, Math.max(1, toSkill)) - 1];
+}
+/** What a team at this skill is called: its own title once trained, with the skill it stands for. */
+export function teamTitle(key: string, skill: number): string {
+    return skill <= 0 ? skillName(0) : `${programmeFor(key, skill).title} · ${skillName(skill)}`;
+}
 export function skillName(skill: number): string {
     return SKILLS[Math.min(TOP_SKILL, Math.max(0, skill))].name;
 }
@@ -391,8 +401,8 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
             events.push({
                 month: state.month,
                 kind: 'good',
-                title: `Training complete: ${skillName(company.skill[key])}`,
-                text: `The ${where} ${isFinanceTeam(key) ? 'Finance' : teamDept(key)} team is now ${skillName(company.skill[key])}, at $${salaryOf(company, key).toLocaleString('en-US')} a month per person.`,
+                title: `Training complete: ${programmeFor(key, company.skill[key]).course}`,
+                text: `The ${where} ${isFinanceTeam(key) ? 'Finance' : teamDept(key)} team are now ${teamTitle(key, company.skill[key])}, at $${salaryOf(company, key).toLocaleString('en-US')} a month per person.`,
                 countryId: region === HQ ? undefined : region
             });
         }

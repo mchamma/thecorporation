@@ -2,7 +2,16 @@
 import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { COMBOS, DEPTS, FUNDS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
-import { factoryWorkers, lineOutput, lineSlots, regionCapacity, shiftBlocker, shiftWages } from '../engine/factory';
+import {
+    factoriesComing,
+    factoryWorkers,
+    lineOutput,
+    lineRoom,
+    lineSlots,
+    regionCapacity,
+    shiftBlocker,
+    shiftWages
+} from '../engine/factory';
 import { creditLimit, regionUnitCost, termLimit, termRate, termPayment, termLoanBlocker } from '../engine/finance';
 import {
     actionPlan,
@@ -42,6 +51,8 @@ import {
     salaryOf,
     severance,
     skillName,
+    programmeFor,
+    teamTitle,
     skillOf,
     skillSaving,
     SKILLS,
@@ -102,7 +113,7 @@ import OsArt from './OsArt.vue';
 import PhoneArt from './PhoneArt.vue';
 import ScalesArt from './ScalesArt.vue';
 import TeamArt from './TeamArt.vue';
-import { money, num, pct } from '../utils/format';
+import { dateLabel, money, num, pct } from '../utils/format';
 
 /**
  * One screen for every department, always the same four parts:
@@ -161,6 +172,8 @@ interface Inspector {
     name: string;
     text: string;
     facts: string[];
+    /** The last memo this officer wrote, shown under their details. */
+    memo?: { title: string; text: string; when: string };
     price: string;
     status: string;
     /** A running project: how far along it is (0 to 1) and whether it is moving. */
@@ -362,7 +375,7 @@ const lanes = computed<Lane[]>(() => {
     if (props.dept === 'governance')
         return allLanes.value.filter((l) =>
             props.finance
-                ? l.key === 'officer' || l.key === 'team' || FINANCE_LANES.includes(l.key)
+                ? l.key === 'officer' || l.key === 'team' || l.key === 'docket' || FINANCE_LANES.includes(l.key)
                 : !FINANCE_LANES.includes(l.key)
         );
     return allLanes.value;
@@ -380,7 +393,9 @@ const allLanes = computed<Lane[]>(() => {
     // Legal's docket for this region: cases waiting for an answer, then cases in court. A regulator's
     // case belongs to the region that brought it; lawsuits and audit disputes are handled at home.
     if (props.dept === 'governance') {
-        const mine = (c: { countryId?: string }) => (c.countryId ?? p.value.homeId) === here.value;
+        // Audit issues are Finance's to answer; everything else is Legal's.
+        const mine = (c: { countryId?: string; kind: string }) =>
+            (c.countryId ?? p.value.homeId) === here.value && (c.kind === 'auditors') === !!props.finance;
         const kindIcon = (k: string) => SCRUTINY_KINDS.find((x) => x.id === k)!.icon;
         const tiles: Tile[] = [
             ...(p.value.claims ?? []).filter(mine).map((c): Tile => ({
@@ -398,7 +413,14 @@ const allLanes = computed<Lane[]>(() => {
                 progress: 1 - c.left / c.total
             }))
         ];
-        if (tiles.length) out.push({ key: 'docket', name: 'Cases', group: 'Docket', tiles });
+        if (tiles.length)
+            out.push({
+                key: 'docket',
+                name: props.finance ? 'Disputes' : 'Cases',
+                // Legal keeps a docket; Finance has findings from its auditors.
+                group: props.finance ? 'Audit findings' : 'Docket',
+                tiles
+            });
     }
 
     if (props.dept === 'operations' && w) {
@@ -558,14 +580,16 @@ watch(
     }
 );
 /**
- * Everything this department has running, in any region, for the strip in the title bar: what it is,
- * where, and how long is left. Tapping one opens it, switching region if it is somewhere else.
+ * What this department has running in the region on screen, for the strip in the title bar: what it
+ * is and how long is left. Company-wide work and market entries are run from home, so they show there.
  */
 const projects = computed(() =>
     p.value.active
         .filter((a) => {
             const def = INITIATIVE_BY_ID[a.defId];
-            return def.dept === props.dept && seatOf(def.dept, def.id) === seat.value;
+            if (def.dept !== props.dept || seatOf(def.dept, def.id) !== seat.value) return false;
+            const at = a.defId === 'entry' ? p.value.homeId : (a.countryId ?? p.value.homeId);
+            return at === here.value;
         })
         .map((a) => {
             const def = INITIATIVE_BY_ID[a.defId];
@@ -675,6 +699,16 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
     const RC = RULES.recall;
     if (defId === 'design')
         out.facts.push(`Each level makes a product recall ${pct(RC.cutPerDesignLevel)} less likely`);
+    if (defId === 'nextgen') {
+        const held = timesCompleted(p.value, 'design');
+        out.facts.push(
+            `Needs Product design level ${N.needsDesign}. Each design level held when it starts makes it ${pct(N.designSpeed)} quicker${held ? ` (${pct(N.designSpeed * held)} now)` : ''}`
+        );
+    }
+    if (defId === 'design')
+        out.facts.push(
+            `The next generation needs level ${N.needsDesign}, and each level makes it ${pct(N.designSpeed)} quicker to build`
+        );
     if (defId === 'nextgen')
         out.facts.push(`A recall is ${RC.launchMult} times likelier in the ${RC.launchMonths} months after a launch`);
     if ((N.tracks as readonly string[]).includes(defId))
@@ -799,12 +833,15 @@ function inspectBuild(defId: 'factory' | 'line'): Inspector {
         out.name = `${m.lines} of ${lineSlots(p.value, w)}`;
         out.text = `One more line in a factory that has room. A line makes ${num(lineOutput(p.value, w))} phones per shift.`;
         out.facts.push(`Upkeep ${money(F.line.upkeepPerMonth)}/mo each`);
+        if (factoriesComing(p.value, w))
+            out.facts.push('A line ordered for the factory under construction opens when the factory does');
     }
     const a = p.value.active.find((x) => x.defId === defId && x.countryId === w);
     if (a) {
-        out.status = `Building · ${etaText(projectEta(p.value, a))}`;
+        const waits = defId === 'line' && a.work <= 0;
+        out.status = waits ? 'Ready · opens when the factory does' : `Building · ${etaText(projectEta(p.value, a))}`;
         out.progress = progressOf(a);
-        firmAction(out, a);
+        if (!waits) firmAction(out, a);
         return out;
     }
     out.price = money(initiativeCost(p.value, defId, w));
@@ -817,8 +854,7 @@ function inspectBuild(defId: 'factory' | 'line'): Inspector {
     };
     // Another factory while the ones here are half empty or more: lines are the cheaper way to grow.
     const slots = lineSlots(p.value, w);
-    const coming = p.value.active.filter((x) => x.defId === 'line' && x.countryId === w).length;
-    const empty = slots - m.lines - coming;
+    const empty = lineRoom(p.value, w);
     const roomy = defId === 'factory' && m.factories > 0 && empty >= slots * F.factory.spareWarning;
     if (roomy && doubting.value && !out.why) {
         const line = initiativeCost(p.value, 'line', w);
@@ -1124,6 +1160,9 @@ function inspectOfficer(): Inspector {
         out.facts.push(`${f.label}: ${signed(f.value)} a month`);
     if (mood.tone === 'warn' || mood.tone === 'bad')
         out.status = `${mood.name}: a rival may make them an offer. Paying above market wins loyalty back.`;
+    // Their last memo still on file (memos are cleared after a year).
+    const memo = [...game.state!.log].reverse().find((e) => e.cat === 'memo' && e.from?.startsWith(`${o.name},`));
+    if (memo) out.memo = { title: memo.title, text: memo.text, when: dateLabel(memo.month) };
     out.why = 'Pay follows the market for a company your size, so it rises as you grow.';
     out.choices = PAY_LEVELS.map((l) => ({
         label: l.name,
@@ -1201,13 +1240,15 @@ function inspectSkill(): Inspector {
     const key = team.value;
     const skill = skillOf(p.value, key);
     const out = blank('🎓', `${regionName.value} team skill`);
-    out.name = `${'★'.repeat(skill + 1)} ${skillName(skill)}`;
+    out.name = `${'★'.repeat(skill + 1)} ${teamTitle(key, skill)}`;
     out.text = `Skill decides which levels this team can build: ${SKILLS.map((k, i) => `${k.name} level ${i + 1}`).join(', ')}. Each step above what a level needs builds it ${pct(RULES.staff.skillSpeed)} sooner.`;
     out.facts.push(`${money(salaryOf(p.value, key))} per person a month`);
     const left = trainingLeft(p.value, key);
     const next = skill < TOP_SKILL ? SKILLS[skill + 1] : null;
+    const course = next ? programmeFor(key, skill + 1) : null;
+    if (course) out.facts.push(`Next: ${course.course}. ${course.about} Graduates are ${course.title} (${next!.name})`);
     if (left && next) {
-        out.status = `Training to ${next.name} · ${left} mo left`;
+        out.status = `${course!.course} · ${left} mo left`;
         out.progress = { done: 1 - left / Math.max(1, next.trainingMonths), stalled: false };
     } else if (!next) out.status = '✓ Top skill';
     else {
@@ -1215,7 +1256,8 @@ function inspectSkill(): Inspector {
         out.facts.unshift(`${next.trainingMonths} mo · then ${money(next.salaryPerMonth)} per person a month`);
         out.why = trainBlocker(p.value, key) ?? '';
         out.actions.push({
-            label: `Train to ${next.name}`,
+            label: `Enrol: ${course!.course}`,
+            sub: `to ${next.name}`,
             primary: true,
             disabled: !!out.why || !playing.value,
             run: () => cmd({ type: 'train', team: key })
@@ -1389,7 +1431,7 @@ function inspectEquity(): Inspector {
 /** A case on the docket: settle it or send it to court. */
 function inspectClaim(uid: number): Inspector {
     const c = (p.value.claims ?? []).find((x) => x.uid === uid);
-    if (!c) return blank('⚖️', 'Case closed');
+    if (!c) return blank('⚖️', props.finance ? 'Finding closed' : 'Case closed');
     const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
     const S = RULES.scrutiny;
     const odds = Math.round(fightOdds(p.value, c.kind, c.countryId) * 100);
@@ -1401,7 +1443,7 @@ function inspectClaim(uid: number): Inspector {
         `Contest: ${odds}% chance. The ruling comes in ${S.caseMonths} months; winning costs nothing and eases scrutiny by ${S.fightSwing}, losing costs ${money(lossBill(c.amount))} and raises it by ${S.fightSwing}`
     );
     out.facts.push(`Each ${kind.track} level held when the ruling comes improves the odds`);
-    out.status = `Answer within ${c.left} mo, or your lawyers settle it`;
+    out.status = `Answer within ${c.left} mo, or ${props.finance ? 'Finance settles' : 'your lawyers settle'} it`;
     out.why = note.value;
     const answer = (settle: boolean) => () => {
         pick('');
@@ -1421,12 +1463,14 @@ function inspectClaim(uid: number): Inspector {
 /** A case in court: nothing to do but wait, and build the track that improves the odds. */
 function inspectCase(index: number): Inspector {
     const c = p.value.cases[index];
-    if (!c) return blank('🏛️', 'Case closed');
+    if (!c) return blank('🏛️', props.finance ? 'Finding closed' : 'Case closed');
     const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
     const odds = Math.round(fightOdds(p.value, c.kind, c.countryId) * 100);
-    const out = blank('🏛️', 'In court');
+    const out = blank('🏛️', props.finance ? 'Under dispute' : 'In court');
     out.name = c.title;
-    out.text = 'You are contesting this case. The ruling is decided at the odds you have when it comes.';
+    out.text = props.finance
+        ? 'You are disputing this audit finding. The ruling is decided at the odds you have when it comes.'
+        : 'You are contesting this case. The ruling is decided at the odds you have when it comes.';
     out.facts.push(`${odds}% chance of winning as things stand; each ${kind.track} level adds to it`);
     out.facts.push(`Losing would cost ${money(lossBill(c.amount))}`);
     out.status = c.left > 0 ? `Ruling in ${c.left} mo` : 'Ruling due';
@@ -1728,7 +1772,7 @@ const inHand = computed<InHand | null>(() => {
             return m.lines && m.shifts < RULES.supply.shifts.max ? 'shift' : null;
         }
         if (part !== 'factory' && part !== 'line') return null;
-        if (part === 'line' && p.value.markets[here.value].lines >= lineSlots(p.value, here.value)) return null;
+        if (part === 'line' && lineRoom(p.value, here.value) <= 0) return null;
         return p.value.active.some((a) => a.defId === part && a.countryId === where.value) ? null : part;
     }
     if (key === 'factory' || key === 'line')
@@ -2366,6 +2410,11 @@ const alert = computed(() => {
                     <ul v-if="inspector.facts.length" class="insp-facts">
                         <li v-for="f in inspector.facts" :key="f">{{ f }}</li>
                     </ul>
+                    <div v-if="inspector.memo" class="insp-memo">
+                        <small class="muted">📝 Last memo · {{ inspector.memo.when }}</small>
+                        <b>{{ inspector.memo.title }}</b>
+                        <span>{{ inspector.memo.text }}</span>
+                    </div>
                     <div class="insp-foot">
                         <p v-if="inspector.status" class="insp-status">{{ inspector.status }}</p>
                         <div

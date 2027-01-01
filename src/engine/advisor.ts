@@ -135,6 +135,7 @@ export function checkAdvisor(state: GameState, p: Company, events: GameEvent[]):
         month: state.month,
         kind: 'bad',
         title: `Board warning: ${state.warning.title}`,
-        text: state.warning.text
+        text: state.warning.text,
+        go: { panel: state.warning.panel, label: state.warning.action }
     });
 }

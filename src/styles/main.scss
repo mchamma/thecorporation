@@ -4445,3 +4445,172 @@ input.switch {
         color: var(--good);
     }
 }
+
+/* The dashboard as the year's one stop: a decision waiting, the close, and the memos and news. */
+.dash-btn .badge {
+    display: inline-block;
+    margin-left: 6px;
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--bad);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.decision-card {
+    border-color: var(--warn, #f5a623);
+
+    .choice {
+        width: 100%;
+    }
+}
+
+.books-card .books-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        color: var(--muted, #9c9c9c);
+    }
+
+    li.met {
+        color: inherit;
+    }
+}
+
+.dash-feed .feed-scroll {
+    max-height: 320px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.books-announce {
+    border-color: var(--accent);
+
+    .dash-tiles {
+        margin: 0;
+    }
+}
+
+/* An officer's last memo, under their details. */
+.insp-memo {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+/* The dashboard's two tabs, as tiles. */
+.dash-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+
+    button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 56px;
+        padding: 8px 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--surface-2);
+        color: var(--ink-2);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+
+        &.on {
+            border-color: var(--accent);
+            color: var(--ink);
+            box-shadow: inset 0 0 0 1px var(--accent);
+        }
+
+        .ico {
+            font-size: 22px;
+        }
+
+        b,
+        small {
+            display: block;
+        }
+
+        small {
+            color: var(--ink-2);
+            font-size: 11px;
+        }
+
+        .badge {
+            margin-left: auto;
+            min-width: 18px;
+            padding: 0 5px;
+            border-radius: 9px;
+            background: var(--bad);
+            color: #fff;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+        }
+    }
+}
+
+.dash-tab {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.mda-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    > .btn {
+        align-self: flex-start;
+    }
+
+    .mda-point {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding-left: 10px;
+        border-left: 3px solid var(--line);
+        line-height: 1.4;
+
+        &.is-good {
+            border-left-color: var(--good);
+        }
+
+        &.is-warn {
+            border-left-color: var(--warn, #f5a623);
+        }
+
+        &.is-bad {
+            border-left-color: var(--bad);
+        }
+    }
+
+    .mda-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 0;
+        border-top: 1px solid var(--line);
+
+        .grow {
+            flex: 1;
+            min-width: 0;
+        }
+    }
+}

@@ -20,6 +20,8 @@ export const RULES = {
     playerCash: GAME.start.playerCash as Record<string, number>,
     /** Day one: how the starting cash is split between the departments by default, and the step for moving money. */
     startFunds: GAME.start.departmentFunds,
+    /** Months old the player's first phone is on day one. Rivals' phones start six months old. */
+    playerPhoneAge: GAME.start.playerPhoneAge,
     fundStep: GAME.start.fundStep,
     end: GAME.end,
     /** Demand nobody paid for: your own web store, and owners telling other people. See src/rules/game.json. */
@@ -71,6 +73,12 @@ export const RULES = {
     newModel: {
         tracks: ['design', 'performance'] as const,
         levelsLost: 99,
+        /**
+         * A new phone grows out of design work on the current one: the player needs this Product design
+         * level before starting a generation, and each level held then makes it this much quicker to build.
+         */
+        needsDesign: 1,
+        designSpeed: 0.1,
         /** Appeal lost for each generation a phone is behind the newest one on sale, and the most that can cost. */
         behindAppeal: 4,
         behindMax: 12,
@@ -254,6 +262,24 @@ export const RULES = {
         forgiveness: 1,
         /** A young company: the board's displeasure over losses and the share price builds up over these months. */
         graceMonths: GAME.start.boardGraceMonths
+    },
+
+    /**
+     * The year-end close. The books close `baseMonths` after the year ends, less the months each
+     * of these saves, and never sooner than `minMonths`. At `stopSpeed` or slower the clock stops
+     * and the dashboard opens; faster than that it is only posted. A decision left unanswered for
+     * `decisionMonths` is settled with its cautious option.
+     */
+    close: {
+        baseMonths: 6,
+        cfo: 1,
+        experienced: 1,
+        erp: 1,
+        team: 1,
+        skilled: 1,
+        minMonths: 1,
+        stopSpeed: 16,
+        decisionMonths: 3
     },
 
     /** Memos from the chief officers: how often they write, and what makes each subject worth raising. */

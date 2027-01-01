@@ -43,6 +43,28 @@ export function lineSlots(company: Company, regionId: string): number {
     return company.markets[regionId].factories * F.factory.maxLines;
 }
 
+/** Factories under construction in the region. */
+export function factoriesComing(company: Company, regionId: string): number {
+    return company.active.filter((a) => a.defId === 'factory' && a.countryId === regionId).length;
+}
+
+/**
+ * Lines that can still be ordered here. A factory under construction counts: its spare room can
+ * be ordered ahead, and those lines open with it.
+ */
+export function lineRoom(company: Company, regionId: string): number {
+    const m = company.markets[regionId];
+    const building = factoriesComing(company, regionId);
+    const ordered = company.active.filter((a) => a.defId === 'line' && a.countryId === regionId).length;
+    return (
+        lineSlots(company, regionId) +
+        building * F.factory.maxLines -
+        m.lines -
+        ordered -
+        building * F.factory.includedLines
+    );
+}
+
 /** Workers one shift needs here; Automation trims it. */
 export function workersPerShift(company: Company, regionId: string): number {
     const m = company.markets[regionId];

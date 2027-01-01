@@ -4,7 +4,7 @@ How The Corporation works: what you are trying to do, how the money and the fact
 
 ## The goal
 
-You are the CEO of a brand-new smartphone company with one home market. You start with **$5M, a finished phone, and nothing else** ($4M on hard, the same as each rival): nobody has heard of you and you have sold nothing. The game runs in monthly turns with **no time limit**. The goal is to take the company public and then hold its share price at **$100 or more for 3 months in a row**. That is the first milestone, not the end: the game marks it and carries on toward $250, $500, $1,000, $2,500, $5,000 and $10,000, doubling after that. The top bar and the dashboard always show the next one.
+You are the CEO of a brand-new smartphone company with one home market. You start with **$10M, a finished phone, and nothing else** ($4M on hard, the same as each rival): nobody has heard of you and you have sold nothing. The game runs in monthly turns with **no time limit**. The goal is to take the company public and then hold its share price at **$100 or more for 3 months in a row**. That is the first milestone, not the end: the game marks it and carries on toward $250, $500, $1,000, $2,500, $5,000 and $10,000, doubling after that. The top bar and the dashboard always show the next one.
 
 You lose in one of four ways:
 
@@ -139,7 +139,7 @@ You do not spend from one pot. On day one you give each of the five funds (Marke
 
 - Defaults: Marketing 30%, Engineering 10%, Operations 12%, Governance 5%.
 - Each department is capped at 50%, and the four cannot total more than 100%.
-- Nothing has been sold on day one, so you fund the departments out of the **starting cash itself**, in dollars (defaults: Marketing $1.2M, Engineering $500k, Operations $600k, Governance $300k). The funds cannot add up to more than your cash; what you do not hand out is the reserve that pays for production and running costs.
+- Nothing has been sold on day one, so you fund the departments out of the **starting cash itself**, in dollars (defaults: Marketing $3M, Engineering $1.3M, Operations $1.5M, Legal $600k, Finance $400k, leaving $3.2M in reserve). The funds cannot add up to more than your cash; what you do not hand out is the reserve that pays for production and running costs.
 - Until sales arrive the monthly share is small. From **Budget** you can raise any fund by $100k at a time whenever you have that much cash in the bank, or lower it again. The budget is your own rule, so you may override it; a purchase still needs the cash. This is also how borrowed money reaches a department.
 - Budget shows each department's **run rate** (salaries, wages and advertising upkeep) and how many months its fund covers at that rate. Every hire and every advertising level adds to it.
 - Unspent money carries over. Shares can be changed at any time for free; the change applies from the next month.
@@ -177,9 +177,9 @@ Every department is opened by hiring its chief: a **CMO** for Marketing, a **CTO
 
 **Loyalty** runs from 0 to 100 and starts at 60. Each month it moves with pay (−2 below market, +0.5 at market, +2 above) and results (+0.5 in a profitable month, −1 in a losing one), and falls by 1 while the department's fund is overdrawn or the board is unhappy. Cutting pay costs 10 points at once, and each round of lay-offs in the department costs 4. The card shows the mood: Committed (75+), Content (50+), Restless (30+) or Looking around.
 
-**They come to you.** From the second year, and at most once a year across the whole team, the game pauses with one of two requests:
+**They come to you.** From the second year, and at most once a year across the whole team, one of two requests lands on the dashboard (see **The year-end close**):
 
-- **"Wants to renegotiate"**, after six profitable months in a row or when paid below market. Agree (pay moves up a level, loyalty +15), offer a one-off bonus of three months' salary (loyalty +8), or refuse (loyalty −15).
+- **"Wants to renegotiate"**, after six profitable months in a row or when paid below market, and never in an officer's first 12 months in the seat. Agree (pay moves up a level, loyalty +15), offer a one-off bonus of three months' salary (loyalty +8), or refuse (loyalty −15).
 - **"Has another offer"**, when an officer is Restless or worse. Match it (pay goes above market, loyalty +25), counter with a bonus (it works with a chance shown on the button, higher the more loyal they are, and is paid only if they stay), or let them go.
 
 **When someone leaves.** An officer whose loyalty sits at 5 or below for three months resigns. Either way the seat is empty: the department keeps running, but nothing new starts there until you hire from a fresh shortlist, the board loses 3 points of confidence, and a replacement's strength takes two months to start working. An officer who left for another offer joins a named rival, which sells 5% better for two years.
@@ -235,7 +235,7 @@ Every project has a listed crew and time: 5 people for 2 months at level 1, 10 p
 - **Fewer people, more time.** A project is never blocked for lack of people: it runs at the speed of the people it gets. With half the full-speed crew it takes twice as long; the only thing a project needs to start is at least one person on its team. With nobody, Buy is greyed out and a one-tap hire button sits beside it. A running project whose team is laid off to nothing stalls, and its progress bar says so. More than the full-speed crew does not make it faster than its listed time.
 - **Parallel projects share the team.** A team splits its people equally between what it is running, up to three projects.
 - **The screen tells you before you buy.** A slow project shows "Full speed needs 40 people. This team has 10: about 12 mo instead of 3", with a "Hire 30 for full speed" button. The time left on running projects updates as soon as you hire.
-- **Construction and market entry are not scaled.** Factories (6 months) and lines (3 months) are built on their own schedule whatever the size of the Operations team. Market entry is 10 people for 5 months, run by the Marketing team of your home region.
+- **Construction and market entry are not scaled.** Factories (6 months) and lines (3 months) are built on their own schedule whatever the size of the Operations team. A line can be ordered for a factory that is still under construction; it opens when the factory does. Market entry is 10 people for 5 months, run by the Marketing team of your home region.
 
 ### Paying for it
 
@@ -275,13 +275,13 @@ Each department has **tracks** with three levels. Levels are bought in order, ar
 
 ### Engineering (company-wide)
 
-| Track                                              | Level 1 cost | Each level does                                                                                                                                                                                                                                                   |
-| -------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Product design                                     | $450k        | Appeal +5 in wealthy regions, +2 elsewhere. The phone ages 5% more slowly per level, from launch (this multiplies with the Operating system's slowing). Finishing a level is also a hardware refresh: it takes 4 months off the phone's age, never below 6 months |
-| Performance                                        | $450k        | Appeal +5 in emerging regions, +2 elsewhere                                                                                                                                                                                                                       |
-| Operating system (interface, own services, own OS) | $500k        | The phone ages 10% more slowly once it is 24 months old, so each generation lasts longer. Carries over to every new generation                                                                                                                                    |
-| Ecosystem (SDK, developer program, app store)      | $500k        | Your offer pulls 6% harder in regions you have sold in for a year or more                                                                                                                                                                                         |
-| Next generation                                    | $1.2M        | Launches a new phone: higher appeal and a fresh lifecycle. Takes 6 months. Half of the old stock is written off. There is no last generation: from the fourth on, each costs the same as the fourth                                                               |
+| Track                                              | Level 1 cost | Each level does                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product design                                     | $450k        | Appeal +5 in wealthy regions, +2 elsewhere. The phone ages 5% more slowly per level, from launch (this multiplies with the Operating system's slowing). Finishing a level is also a hardware refresh: it takes 4 months off the phone's age, never below 6 months                                                                             |
+| Performance                                        | $450k        | Appeal +5 in emerging regions, +2 elsewhere                                                                                                                                                                                                                                                                                                   |
+| Operating system (interface, own services, own OS) | $500k        | The phone ages 10% more slowly once it is 24 months old, so each generation lasts longer. Carries over to every new generation                                                                                                                                                                                                                |
+| Ecosystem (SDK, developer program, app store)      | $500k        | Your offer pulls 6% harder in regions you have sold in for a year or more                                                                                                                                                                                                                                                                     |
+| Next generation                                    | $1.2M        | Launches a new phone: higher appeal and a fresh lifecycle. Needs Product design level 1 on the current phone first, and each Product design level held when it starts makes it 10% quicker to build. Takes 6 months. Half of the old stock is written off. There is no last generation: from the fourth on, each costs the same as the fourth |
 
 **How the Engineering screen is laid out.** Two main actions. **Phone** shows, from top to bottom: Design and Performance as icons under _This phone · G1_ (they are built for the current generation and set back by a new one), the handset itself, and one **Next generation** button, which opens its price, time and Buy button (and shows its progress once under way). The 📊 icon in the top-right corner opens the **competitor analysis**: every phone on sale, whether yours is behind, its aging and its recall risk. "‹ Phone" goes back. **Operating system** holds the platform the company keeps across generations: the system itself and the Ecosystem built on it.
 
@@ -459,7 +459,7 @@ The board's confidence in you is a score from 0 to 100, shown as a face in the t
 
 ## Board warnings
 
-When a problem has been ignored for a long time, the board interrupts with a pop-up that pauses the game. There is one for each kind of problem and never two about the same thing, so each one is worth acting on. The first six months are quiet.
+When a problem has been ignored for a long time, the board writes a warning, which arrives as a board memo (in the Memos and on the dashboard) without stopping the clock. There is one for each kind of problem and never two about the same thing, so each one is worth acting on. The first six months are quiet.
 
 | Warning             | Triggers when                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------- |
@@ -469,7 +469,22 @@ When a problem has been ignored for a long time, the board interrupts with a pop
 | Aging phone         | The phone is 30 months old with no next generation under way                                      |
 | Advertising on hold | Advertising has been paused for 4 months                                                          |
 
-If several are due in the same month, the one highest in this list is shown. Each pop-up has a button that opens the screen where you fix it.
+If several are due in the same month, the one highest in this list is shown. Each warning has a button that opens the screen where you fix it.
+
+## The year-end close
+
+Nothing pops up during the year. The one scheduled stop is the **year-end close**: when a fiscal year's books close, the clock stops and the **Executive dashboard** opens, headed "Books closed · Year N". Years count from 0: the game starts in Year 0, month 1, and the first books are those of year 0. It stops at every speed.
+
+**How long the close takes.** The weaker the Finance side, the later the close. With nothing in place the books close 6 months after the year ends, less one month for each of: a CFO settled in the seat, an experienced CFO (or an industry star), an ERP system (Audit level 1), a Finance team big enough for its work, and a Finance team trained above Entry Level. It never takes less than 1 month. Until the books close, the dashboard says the year's figures are unaudited.
+
+**What sits on the dashboard.** It has two tabs.
+
+- **MD&A** (management's discussion and analysis) opens first. It holds the books-closed announcement, any **decision** waiting for you, four short paragraphs on the period (results, cash, market, shareholders), the five latest **memos** as headlines with their buttons, and the three latest news headlines. An officer's request or an event with a real choice waits here while time keeps running; left unanswered for 3 months, the cautious last option is taken for you and a board memo says so.
+- **Financials** holds the figures behind it: how long the next close will take and why, today's numbers, the board, the share price, the charts and the period tables.
+
+The full memos and news are on their own screens, one tap from the MD&A.
+
+A court verdict or a share-price milestone has nothing to choose, so it shows briefly at the bottom of the screen and is in the record. The day-one budget and the end of the game are the only screens that still stop you.
 
 ## Reading the screen
 
@@ -518,3 +533,5 @@ Pick a region on the map and press **Start** on its Enter market row. That opens
 Finance has a team of its own in your home region. It builds and keeps Audit (including the ERP system), is hired and trained from the Finance screen, and is paid from the Finance fund. Legal's home team builds Compliance and Legal.
 
 Every lawsuit waiting for an answer appears in a highlighted box with **Settle**, **Contest** and **Details**: a **Major** one (red: big enough to take a real bite out of your cash) at the top of the **Memos**, a **Minor** one (amber) at the top of the **News**. A major lawsuit does not pop up, but the clock stops when one arrives. A case you do not answer in time is settled by your lawyers.
+
+**Audit findings.** A dispute with the auditors is not a Legal matter: it sits on the **Finance** screen under "Audit findings" and is answered there. Lawsuits and regulators' cases stay on **Legal**'s docket. Each only shows while it has something on it.

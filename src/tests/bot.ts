@@ -150,7 +150,9 @@ export function botTurn(state: GameState, reserve = 600_000, sellShares = false)
         const m = p.markets[r];
         if (r !== p.homeId && m.shipped > 4000 && m.shipped > m.capacity * 0.5) grow(r);
     }
-    if (p.product.ageMonths > 24) attempt('nextgen');
+    // A new phone starts from design work on the current one.
+    if (p.product.ageMonths > 24)
+        attempt((p.completed.design ?? 0) < RULES.newModel.needsDesign ? 'design' : 'nextgen');
     // Company-wide tracks: only keep buying while the business is making money.
     // Before the first profit the company lives off its runway: keep building while there is cash for it.
     const runway = p.cash > 1_500_000 && p.profitStreak === 0 && s.month < 30;

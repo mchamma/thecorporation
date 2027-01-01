@@ -1,8 +1,9 @@
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { PLAYER_COLOR, RIVALS, RULES } from '../industries/consumer-electronics';
-import { moveFunds, seedFunds, validShares, validStartFunds, zeroBudgets } from './budget';
+import { defaultStartFunds, moveFunds, seedFunds, validShares, validStartFunds, zeroBudgets } from './budget';
 import { checkAdvisor } from './advisor';
-import { writeMemos } from './memos';
+import { closeBooks } from './books';
+import { welcomeMemo, writeMemos } from './memos';
 import { isMemo, newsCat, tagNews } from './news';
 import { act, progressLessons, study } from './ceo';
 import { runCompetitors } from './competition';
@@ -119,6 +120,8 @@ export function createGame(opts: {
         makeCompany('player', opts.name?.trim() || 'Your Corporation', PLAYER_COLOR, true, homeId, RULES.startAppeal)
     ];
     companies[0].cash = RULES.playerCash[opts.difficulty ?? 'normal'] ?? RULES.startCash;
+    companies[0].funds = defaultStartFunds(companies[0].cash);
+    companies[0].product.ageMonths = RULES.playerPhoneAge;
     if (opts.hq) companies[0].hq = opts.hq;
     const ceo = opts.ceo?.trim();
     if (ceo) companies[0].ceo = ceo;
@@ -217,7 +220,7 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             const shares = validShares(cmd.shares);
             if (typeof shares === 'string') return shares;
             if (state.budgetDue) {
-                const start = validStartFunds(player, cmd.start ?? RULES.startFunds);
+                const start = validStartFunds(player, cmd.start ?? defaultStartFunds(player.cash));
                 if (typeof start === 'string') return start;
                 seedFunds(player, start);
             }
@@ -241,8 +244,12 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
             return layOff(state, player, cmd.team, cmd.steps ?? 1, cmd.people);
         case 'train':
             return train(player, cmd.team);
-        case 'hireOfficer':
-            return hireOfficer(state, player, cmd.dept, cmd.index);
+        case 'hireOfficer': {
+            const failed = hireOfficer(state, player, cmd.dept, cmd.index);
+            // Their first memo: thanks, and what they would do first.
+            if (!failed) state.log.push(welcomeMemo(state, player, cmd.dept));
+            return failed;
+        }
         case 'setOfficerPay':
             return setOfficerPay(player, cmd.dept, cmd.pay);
         case 'launchIpo':
@@ -270,7 +277,11 @@ export function applyCommand(state: GameState, cmd: GameCommand): CommandResult 
 }
 
 /** Advance the simulation by one month. Pure: returns a new state and the month's events. */
-export function tick(input: GameState, commands: GameCommand[] = []): TickResult {
+/**
+ * One month. With `defer`, a decision with a real choice is left waiting (on the dashboard) for
+ * `RULES.close.decisionMonths` before it is settled; without it, it is settled at once.
+ */
+export function tick(input: GameState, commands: GameCommand[] = [], opts: { defer?: boolean } = {}): TickResult {
     if (input.status !== 'playing') return { state: input, events: [] };
     const state = structuredClone(input);
     const events: GameEvent[] = [];
@@ -279,7 +290,23 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
 
     // 1. Player commands. An unanswered decision defaults to its cautious last option.
     for (const cmd of commands) applyTo(state, cmd);
-    if (state.pending) resolveDecision(state, player, state.pending.options.length - 1);
+    if (state.pending) {
+        const d = state.pending;
+        const choice = d.options.length > 1;
+        const waited = state.month - (d.since ?? state.month);
+        if (!opts.defer || !choice || waited >= RULES.close.decisionMonths - 1) {
+            const last = d.options.length - 1;
+            if (opts.defer && choice)
+                events.push({
+                    month: state.month + 1,
+                    kind: 'info',
+                    cat: 'board',
+                    title: `Decided for you: ${d.title}`,
+                    text: `It waited ${RULES.close.decisionMonths} months for your answer, so the cautious choice was made: ${d.options[last].label}.`
+                });
+            resolveDecision(state, player, last);
+        }
+    }
     state.warning = null;
     // Budgets never set on day one: the default shares apply.
     state.budgetDue = false;
@@ -381,6 +408,8 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     if (state.status === 'playing') updateBoard(state, player, events);
     if (state.status === 'playing') checkAdvisor(state, player, events);
     tagNews(events, mark, 'board');
+    if (state.status === 'playing') closeBooks(state, player, events);
+    if (state.pending && state.pending.since === undefined) state.pending.since = state.month;
     // The chief officers put their advice in writing.
     if (state.status === 'playing') writeMemos(state, player, events);
 

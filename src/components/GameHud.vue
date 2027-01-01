@@ -23,7 +23,7 @@ const worst = computed(() => {
 const mood = computed(() => MOODS[moodIndex(game.state!.board.sentiment)]);
 const elapsed = computed(() => {
     const m = game.state!.month;
-    return `Year ${Math.floor(m / 12) + 1} · month ${(m % 12) + 1}`;
+    return `Year ${Math.floor(m / 12)} · month ${(m % 12) + 1}`;
 });
 /** Learned CEO actions waiting to be used. */
 const ready = computed(() => actionsReady(game.state!, p.value));
@@ -129,7 +129,11 @@ const SPEEDS = [
                     {{ s.label }}
                 </button>
             </div>
-            <button class="btn" @click="game.panel = 'report'">Dashboard</button>
+            <button class="btn dash-btn" @click="game.panel = 'report'">
+                Dashboard<span v-if="game.todo" class="badge alert" :aria-label="`${game.todo} waiting for you`">{{
+                    game.todo
+                }}</span>
+            </button>
             <button
                 class="btn music"
                 :class="{ off: !musicOn }"

@@ -55,7 +55,8 @@ export function alerts(state: GameState, p: Company): Alert[] {
             note: c.left > 0 ? `ruling in ${mo(c.left)}` : 'ruling due',
             tone: c.left <= 1 ? 'bad' : 'warn',
             progress: 1 - c.left / c.total,
-            panel: 'governance',
+            // An audit issue is on Finance's docket; the rest are on Legal's.
+            panel: c.kind === 'auditors' ? 'finance' : 'governance',
             region: c.countryId ?? home,
             focus: `case:${p.cases.indexOf(c)}`
         });

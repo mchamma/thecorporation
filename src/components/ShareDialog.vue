@@ -64,11 +64,11 @@ const standing = computed(() => shareStanding(game.state!));
                 <li class="rest">
                     <div class="top">
                         <span class="dot"></span>
-                        <b>Local brands and people who did not buy</b>
+                        <b>Local brands &amp; non-buyers</b>
                         <span class="value">{{ pct(rows.restShare, 1) }}</span>
                     </div>
                     <div class="bar"><i :style="{ width: rows.restShare * 100 + '%' }"></i></div>
-                    <div class="muted small">{{ num(rows.rest) }} buyers nobody among you served</div>
+                    <div class="muted small">{{ num(rows.rest) }} buyers you and your rivals have not won yet</div>
                 </li>
             </ul>
             <ul class="share-key muted small">

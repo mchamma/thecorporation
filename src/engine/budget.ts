@@ -29,6 +29,17 @@ export function validShares(shares: DeptBudgets): DeptBudgets | string {
     return next;
 }
 
+/**
+ * The default day-one split for a company starting with this much cash: the rule's split, scaled
+ * to the cash and rounded to the fund step.
+ */
+export function defaultStartFunds(cash: number): DeptBudgets {
+    const out = zeroBudgets();
+    for (const d of FUND_IDS)
+        out[d] = Math.round((RULES.startFunds[d] * cash) / RULES.startCash / RULES.fundStep) * RULES.fundStep;
+    return out;
+}
+
 /** Check a day-one split of the starting cash; returns the rounded amounts or an error message. */
 export function validStartFunds(company: Company, start: DeptBudgets): DeptBudgets | string {
     const next = zeroBudgets();

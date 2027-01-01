@@ -42,6 +42,7 @@
         "monthsBetween": 12,
         "raiseChance": 0.15,
         "raiseAfterProfitMonths": 6,
+        "raiseAfterTenure": 12,
         "raiseLoyalty": 15,
         "bonusMonths": 3,
         "bonusLoyalty": 8,

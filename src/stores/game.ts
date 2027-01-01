@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia';
 import { startMusic, stopMusic } from '../services/music';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { alerts } from '../engine/alerts';
 import { objectives as computeObjectives, getPlayer, globalShare } from '../engine/scoring';
 import { applyCommand, createGame, tick } from '../engine/simulation';
-import type { Dept, GameCommand, GameState } from '../engine/types';
+import type { Dept, GameCommand, GameState, MemoLink } from '../engine/types';
+import { RULES } from '../industries/consumer-electronics';
 import { clearSave, loadGame, saveGame } from '../services/saveGame';
 
 export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'supply';
@@ -62,14 +62,7 @@ export const useGameStore = defineStore('game', () => {
     const player = computed(() => (state.value ? getPlayer(state.value) : null));
     const objectives = computed(() => (state.value ? computeObjectives(state.value) : null));
     const share = computed(() => (state.value && player.value ? globalShare(state.value, player.value) : 0));
-    const blocked = computed(
-        () =>
-            !state.value ||
-            state.value.status !== 'playing' ||
-            !!state.value.pending ||
-            !!state.value.warning ||
-            state.value.budgetDue
-    );
+    const blocked = computed(() => !state.value || state.value.status !== 'playing' || state.value.budgetDue);
 
     /** Time stands still while a department screen is open, and picks up at the same speed when it closes. */
     const DEPT_PANELS: Panel[] = ['growth', 'product', 'operations', 'governance', 'finance'];
@@ -81,10 +74,21 @@ export const useGameStore = defineStore('game', () => {
         toastTimer = setTimeout(() => (toast.value = ''), ms);
     }
 
-    /** Warnings worth stopping the clock for when they first appear: the ones that take something away. */
-    function urgent(s: GameState) {
-        return alerts(s, getPlayer(s)).filter((a) => /^(officer|board|scrutiny)-?/.test(a.key));
-    }
+    /** The year whose books have closed since the dashboard was last open. */
+    const booksNew = ref(0);
+    /** A decision waiting on the dashboard for the CEO. */
+    const decision = computed(() => {
+        const d = state.value?.status === 'playing' ? state.value.pending : null;
+        return d && d.options.length > 1 ? d : null;
+    });
+    /** What is waiting on the dashboard: the count on its button. */
+    const todo = computed(() => (decision.value ? 1 : 0) + (booksNew.value ? 1 : 0));
+    /** The year the dashboard is announcing as closed: from the close until the dashboard is next shut. */
+    const booksShown = ref(0);
+    watch(panel, (now, was) => {
+        if (now === 'report') booksNew.value = 0;
+        else if (was === 'report') booksShown.value = 0;
+    });
 
     function persist() {
         if (state.value) void saveGame(state.value).then(() => (hasSave.value = true));
@@ -92,28 +96,31 @@ export const useGameStore = defineStore('game', () => {
 
     function step() {
         if (!state.value || blocked.value) return;
-        const before = urgent(state.value);
-        const result = tick(state.value);
+        const closedBefore = state.value.closed?.year ?? 0;
+        // Nothing pops up during the year: decisions wait on the dashboard, warnings and cases go to the Memos.
+        const result = tick(state.value, [], { defer: true });
         state.value = result.state;
-        // Something new has gone wrong: stop, so it is not missed at speed. The player restarts the clock.
-        const fresh =
-            result.state.status === 'playing'
-                ? urgent(result.state).find((a) => !before.some((b) => b.key === a.key))
-                : undefined;
-        if (fresh) {
-            speed.value = 0;
-            notify(`Paused: ${fresh.title}, ${fresh.note}`, 8000);
+        const playing = result.state.status === 'playing';
+        // A verdict or a milestone has nothing to choose: it is in the record already, so only say so.
+        const told = playing ? result.state.pending : null;
+        if (told && told.options.length <= 1) {
+            notify(told.title, 6000);
+            const done = applyCommand(result.state, { type: 'resolveDecision', option: 0 });
+            if (done.ok) state.value = done.state;
         }
-        // A major case does not pop up, but it is too big to miss at speed: stop, and point at the News.
-        const major = result.events.find((e) => e.title.startsWith('Major case: '));
-        if (major && result.state.status === 'playing') {
-            speed.value = 0;
-            notify(`Paused: ${major.title}. See the Memos.`, 8000);
+        // The books have closed: the one scheduled stop of the year, unless time is running too fast for it.
+        const closed = result.state.closed;
+        if (playing && closed && closed.year > closedBefore) {
+            booksNew.value = closed.year;
+            booksShown.value = closed.year;
+            if (speed.value <= RULES.close.stopSpeed) {
+                speed.value = 0;
+                panel.value = 'report';
+            } else notify(`Books closed for year ${closed.year - 1}. See the dashboard.`, 6000);
         }
         monthProgress.value = 0;
-        if (result.state.month % 3 === 0 || result.state.status !== 'playing') persist();
-        // A board warning stops the clock for good: the player restarts it once they have dealt with it.
-        if (result.state.status !== 'playing' || result.state.warning) speed.value = 0;
+        if (result.state.month % 3 === 0 || !playing) persist();
+        if (!playing) speed.value = 0;
         // Told that buyers are being turned away: the map turns to Supply, where the shortfall shows by region.
         if (result.state.warning?.kind === 'capacity') mapMode.value = 'supply';
     }
@@ -193,6 +200,19 @@ export const useGameStore = defineStore('game', () => {
         state.value = null;
     }
 
+    /** A memo's button: open the screen its writer points at. */
+    function follow(go: MemoLink) {
+        if (go.panel === 'projects') {
+            entryRegion.value = go.region ?? null;
+            panel.value = 'projects';
+        } else if (go.panel === 'finance' || go.panel === 'budget' || go.panel === 'report' || go.panel === 'news') {
+            focus.value = go.tile ?? '';
+            // The cases: major ones are in the Memos, the rest in the News.
+            if (go.panel === 'news') panel.value = player.value?.claims?.some((c) => c.major) ? 'memos' : 'news';
+            else panel.value = go.panel;
+        } else openDept(go.panel, go.region ?? player.value!.homeId, go.tile ?? '');
+    }
+
     function command(cmd: GameCommand): boolean {
         if (!state.value) return false;
         const result = applyCommand(state.value, cmd);
@@ -244,6 +264,11 @@ export const useGameStore = defineStore('game', () => {
     return {
         state,
         speed,
+        booksNew,
+        booksShown,
+        follow,
+        decision,
+        todo,
         monthProgress,
         selectedCountryId,
         mapMode,

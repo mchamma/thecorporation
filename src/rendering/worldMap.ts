@@ -101,6 +101,89 @@ function drawLogo(box: Container, color: number, letter: string): void {
     box.addChild(badge, text);
 }
 
+/** A small national flag, simplified to its bands and crosses, with its top-left corner at (x, y). */
+function drawFlag(g: Graphics, code: string, x: number, y: number, w: number, h: number): void {
+    const band = (i: number, n: number, color: number, upright = false) =>
+        upright ? g.rect(x + (i * w) / n, y, w / n, h).fill(color) : g.rect(x, y + (i * h) / n, w, h / n).fill(color);
+    const cross = (field: number, arm: number) => {
+        g.rect(x, y, w, h).fill(field);
+        g.rect(x + w * 0.28, y, w * 0.2, h).fill(arm);
+        g.rect(x, y + h * 0.38, w, h * 0.24).fill(arm);
+    };
+    switch (code) {
+        case 'de':
+            [0x1a1a1a, 0xd00000, 0xffce00].forEach((c, i) => band(i, 3, c));
+            break;
+        case 'nl':
+            [0xae1c28, 0xffffff, 0x21468b].forEach((c, i) => band(i, 3, c));
+            break;
+        case 'fr':
+            [0x0055a4, 0xffffff, 0xef4135].forEach((c, i) => band(i, 3, c, true));
+            break;
+        case 'mx':
+            [0x006847, 0xffffff, 0xce1126].forEach((c, i) => band(i, 3, c, true));
+            g.circle(x + w / 2, y + h / 2, h * 0.16).fill(0x8a5a2b);
+            break;
+        case 'ca':
+            g.rect(x, y, w, h).fill(0xffffff);
+            g.rect(x, y, w * 0.25, h).fill(0xd52b1e);
+            g.rect(x + w * 0.75, y, w * 0.25, h).fill(0xd52b1e);
+            g.poly([
+                x + w / 2,
+                y + h * 0.18,
+                x + w * 0.62,
+                y + h / 2,
+                x + w / 2,
+                y + h * 0.82,
+                x + w * 0.38,
+                y + h / 2
+            ]).fill(0xd52b1e);
+            break;
+        case 'se':
+            cross(0x006aa7, 0xfecc00);
+            break;
+        case 'fi':
+            cross(0xffffff, 0x003580);
+            break;
+        case 'gb':
+            g.rect(x, y, w, h).fill(0x012169);
+            g.moveTo(x, y)
+                .lineTo(x + w, y + h)
+                .moveTo(x + w, y)
+                .lineTo(x, y + h)
+                .stroke({ width: 1.6, color: 0xffffff });
+            g.rect(x + w * 0.4, y, w * 0.2, h).fill(0xffffff);
+            g.rect(x, y + h * 0.35, w, h * 0.3).fill(0xffffff);
+            g.rect(x + w * 0.45, y, w * 0.1, h).fill(0xc8102e);
+            g.rect(x, y + h * 0.42, w, h * 0.16).fill(0xc8102e);
+            break;
+        default:
+            // The United States: stripes and a blue canton.
+            for (let i = 0; i < 5; i++) band(i, 5, i % 2 ? 0xffffff : 0xb22234);
+            g.rect(x, y, w * 0.45, h * 0.6).fill(0x3c3b6e);
+    }
+    g.rect(x, y, w, h).stroke({ width: 0.75, color: 0x0b1118 });
+}
+
+/** The headquarters: a small office block in the company's colour, flying its country's flag. The city is at (0, 0). */
+function drawHq(box: Container, color: number, letter: string, flag: string): void {
+    for (const old of box.removeChildren()) old.destroy();
+    const g = new Graphics();
+    // The block, standing on the city.
+    g.roundRect(-8, -18, 16, 18, 2).fill(color).stroke({ width: 1.5, color: 0xffffff });
+    // The pole on its roof, and the flag.
+    g.moveTo(6, -18).lineTo(6, -33).stroke({ width: 1.5, color: 0xffffff });
+    drawFlag(g, flag, 7, -33, 13, 9);
+    const text = new Text({
+        text: letter,
+        style: { fontFamily: FONT, fontSize: 11, fontWeight: '800', fill: 0xffffff },
+        resolution: 2
+    });
+    text.anchor.set(0.5);
+    text.position.set(0, -9);
+    box.addChild(g, text);
+}
+
 function polygonsOf(f: CountryFeature): Position[][][] {
     return f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
 }
@@ -114,6 +197,8 @@ export class WorldMapRenderer {
     /** Routes for the jet and for ships: a dotted arc each, and whatever is travelling on top. */
     private routeLayer = new Graphics();
     private jetLayer = new Container();
+    private hqNode = new Container();
+    private hqKey = '';
     private centers = new Map<string, [number, number]>();
     private flights: {
         key: string;
@@ -204,7 +289,7 @@ export class WorldMapRenderer {
         );
 
         this.buildGeometry(new Set(playableIds));
-        this.world.addChild(this.selection, this.routeLayer, this.labelLayer, this.jetLayer);
+        this.world.addChild(this.selection, this.routeLayer, this.hqNode, this.labelLayer, this.jetLayer);
         this.app.ticker.add((ticker) => this.fly(ticker.deltaMS));
         this.app.stage.addChild(this.world);
 
@@ -341,6 +426,7 @@ export class WorldMapRenderer {
     private refreshLabels(): void {
         const zoom = this.world.scale.x / this.minScale;
         const inverse = 1 / this.world.scale.x;
+        this.hqNode.scale.set(inverse);
         for (const [id, text] of this.labels) {
             const data = this.labelData.get(id);
             const detailed = zoom >= LABEL_ZOOM;
@@ -377,6 +463,20 @@ export class WorldMapRenderer {
             box.visible = shares.length > 0;
             box.scale.set(inverse);
         }
+    }
+
+    /** Mark the headquarters city with the company's building and its country's flag; null removes it. */
+    setHq(mark: { at: [number, number]; color: number; letter: string; flag: string } | null): void {
+        if (!this.ready) return;
+        const key = mark ? `${mark.at}:${mark.color}:${mark.letter}:${mark.flag}` : '';
+        if (key === this.hqKey) return;
+        this.hqKey = key;
+        const at = mark ? this.projection(mark.at) : null;
+        this.hqNode.visible = !!mark && !!at;
+        if (!mark || !at) return;
+        this.hqNode.position.set(at[0], at[1]);
+        drawHq(this.hqNode, mark.color, mark.letter, mark.flag);
+        this.hqNode.scale.set(1 / this.world.scale.x);
     }
 
     /**
