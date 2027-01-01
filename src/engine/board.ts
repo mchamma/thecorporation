@@ -1,7 +1,7 @@
 import { RULES } from '../industries/consumer-electronics';
 import { termDebt, totalDebt } from './debt';
 import { creditLimit, termLimit } from './finance';
-import { expectedPrice, idleCash, idleThreshold, priceChange } from './stock';
+import { expectation, idleCash, idleThreshold, priceChange } from './stock';
 import { scrutinyBand } from './tracks';
 import type { Company, GameEvent, GameState, ScrutinyKind } from './types';
 
@@ -58,18 +58,24 @@ export function boardFactors(state: GameState, p: Company): BoardFactor[] {
 
     // The board expects the share price to keep climbing: past the target at the ten-year mark, and on from there.
     const price = state.stock.price;
-    const expected = expectedPrice(state);
+    const { price: expected, basis, pe } = expectation(state);
     if (state.month > 0) {
         const gap = price / expected - 1;
         // Ahead counts in proportion. Behind counts by how many times over the price would have to double to
         // catch up, so missing by a wide margin weighs far more than missing by a little.
         const halvings = Math.log2(expected / Math.max(0.01, price));
         const value =
-            gap >= 0 ? Math.min(B.ahead, gap * B.priceWeight) : -Math.min(B.behind, B.perHalving * halvings) * patience;
+            gap >= 0
+                ? Math.min(B.ahead, gap * B.priceWeight)
+                : -Math.min(B.behind, B.perHalving * halvings * (basis === 'earnings' ? RULES.stock.peWeight : 1)) *
+                  patience;
         const miss = gap < -0.5 ? ` (${Math.round((price / expected) * 100)}% of it)` : '';
         factors.push({
             label: 'Share price',
-            detail: `$${price.toFixed(2)} against the $${expected.toFixed(2)} expected by now${miss}`,
+            detail:
+                basis === 'earnings'
+                    ? `$${price.toFixed(2)} against the $${expected.toFixed(2)} a growth company with these earnings should fetch (${pe}× earnings per share)${miss}`
+                    : `$${price.toFixed(2)} against the $${expected.toFixed(2)} expected by now${miss}`,
             value: Math.round(value)
         });
     }

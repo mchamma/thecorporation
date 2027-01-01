@@ -135,6 +135,8 @@ export interface ActiveInitiative {
     total: number;
     /** The crew the action is planned for. */
     people: number;
+    /** The most people the CEO wants on it, when fewer than the planned crew; the rest stay free. */
+    crew?: number;
     cost: number;
     /** A consulting firm has been brought in to speed this up; it can be done once. */
     firm?: boolean;
@@ -512,8 +514,10 @@ export interface GameState {
 }
 
 export type GameCommand =
-    | { type: 'startInitiative'; defId: InitiativeEffect; countryId?: string }
+    | { type: 'startInitiative'; defId: InitiativeEffect; countryId?: string; crew?: number }
+    | { type: 'setCrew'; uid: number; crew: number }
     | { type: 'hireFirm'; uid: number }
+    | { type: 'cancelInitiative'; uid: number }
     | { type: 'answerClaim'; uid: number; settle: boolean }
     | { type: 'setPricePosition'; position: PricePosition }
     | { type: 'setPriceOffset'; countryId: string; offset: number }

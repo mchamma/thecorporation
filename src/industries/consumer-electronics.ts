@@ -381,6 +381,14 @@ export const RULES = {
         minMultiple: 5,
         maxMultiple: 30,
         revenueWeight: 0.5,
+        /**
+         * Phones are a growth industry: the board expects the shares to trade at no less than this many
+         * times the last year's earnings per share, whatever the date. A profitable company on a low
+         * P/E is behind, however far ahead of the calendar it is.
+         */
+        expectedPE: { easy: 14, normal: 18, hard: 22 },
+        /** Falling short of that multiple weighs this many times what falling short of the date does. */
+        peWeight: 2,
         ipo: { price: 20, streak: 6, markets: 2, auditLevel: 3, float: 0.2, fees: 0.05, boardBonus: 10 },
         dividend: { idleMonths: 3, minIdle: 5_000_000, boardBonus: 10 }
     },
@@ -406,6 +414,8 @@ export const RULES = {
     firm: {
         speed: 0.5,
         costShare: 0.8,
+        /** A firm only takes on a project with more than this many months left. */
+        minMonths: 5,
         /** Months a firm is unavailable after a job it worked on finishes. */
         restMonths: 6,
         /** Chance each month that a free firm pitches a discount on one running action, and what it offers. */

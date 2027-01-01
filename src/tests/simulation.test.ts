@@ -20,13 +20,15 @@ import {
     sizeScale,
     skillOf,
     supportNeed,
+    crewFor,
+    crewShares,
     soloLoad,
     teamFor,
     totalPayroll,
     trainBlocker
 } from '../engine/staff';
 import { entryCompliance, isRegional, lvl, lvlAvg, lvlIn } from '../engine/tracks';
-import { expectedPrice, idleCash, ipoChecks, referencePrice } from '../engine/stock';
+import { expectation, expectedPrice, idleCash, ipoChecks, referencePrice } from '../engine/stock';
 import { describe, expect, it } from 'vitest';
 import { COUNTRIES } from '../data/countries';
 import {
@@ -35,6 +37,7 @@ import {
     firmOffer,
     initiativeBlocker,
     initiativeCost,
+    cancelRefund,
     initiativeDuration,
     projectCrew
 } from '../engine/initiatives';
@@ -551,10 +554,11 @@ describe('a consulting firm', () => {
         const offer = firmOffer(p, a)!;
         expect(offer.from).toBe(projectEta(p, a));
         expect(offer.to).toBe(Math.ceil(offer.from * RULES.firm.speed));
-        // A fresh job, halved: 40% of its price. The same job further along costs less to rush.
+        // A fresh job, halved: 40% of its price.
         expect(offer.fee).toBe(Math.ceil((a.cost * RULES.firm.costShare * 0.5) / 1000) * 1000);
-        const late = { ...a, work: a.total / 3 };
-        expect(firmOffer(p, late)!.fee).toBeLessThan(offer.fee / 2);
+        // With five months or fewer left, no firm is interested.
+        expect(firmOffer(p, { ...a, work: a.people * RULES.firm.minMonths })).toBeNull();
+        expect(firmOffer(p, { ...a, work: a.people * (RULES.firm.minMonths + 1) })).not.toBeNull();
         const fund = p.funds.product;
         const cash = p.cash;
         const done = applyCommand(s, { type: 'hireFirm', uid: a.uid });
@@ -592,7 +596,10 @@ describe('a consulting firm', () => {
         const a = p.active[0];
         a.work = a.people;
         expect(firmOffer(p, a)).toBeNull();
+        // A short job is not worth a firm's while.
         a.work = a.total;
+        expect(firmBlocker(p, a)).toMatch(/more than 5 months left/);
+        a.work = a.total = a.people * 8;
         // An empty team under a chief who is still settling in: nobody for the firm to work alongside.
         p.staff['growth@na'] = 0;
         p.officers.growth!.onboarding = 2;
@@ -991,6 +998,24 @@ describe('stock, IPO and dividends', () => {
         expect(expectedPrice(at('na', 480))).toBeLessThan(500);
     });
 
+    it('expects a profitable company to trade on a growth P/E, whatever the date', () => {
+        let s = createGame({ seed: 5, homeId: 'na' });
+        for (let i = 0; i < 13; i++) s = tick(s).state;
+        const byDate = expectation(s);
+        // Losing money, the date is the only yardstick.
+        expect(byDate.basis).toBe('date');
+        // A year of large profits: the shares should fetch the expected multiple of them.
+        const pe = RULES.stock.expectedPE.normal;
+        for (const h of s.history.slice(-12)) h.profit = 4_000_000;
+        const eps = (12 * 4_000_000) / s.stock.shares;
+        const byEarnings = expectation(s);
+        expect(byEarnings).toMatchObject({ basis: 'earnings', pe });
+        expect(byEarnings.price).toBeCloseTo(eps * pe);
+        expect(expectedPrice(s)).toBeGreaterThan(byDate.price);
+        // Harder games ask for a higher multiple.
+        expect(expectation({ ...s, difficulty: 'hard' }).price).toBeGreaterThan(byEarnings.price);
+    });
+
     it('the scripted CEO lists and then reaches the first share price milestone', () => {
         const s = runBot(2);
         expect(s.status).toBe('playing');
@@ -1055,6 +1080,63 @@ describe('headcount and payroll', () => {
         s = applyCommand(s, { type: 'layOff', team: 'product@hq', people: 13 }).state;
         expect(getPlayer(s).staff['product@hq']).toBe(2);
         expect(applyCommand(s, { type: 'layOff', team: 'product@hq' }).ok).toBe(false);
+    });
+});
+
+describe('the crew on a project', () => {
+    it("can be kept below the full crew, leaving the rest free for the team's other work", () => {
+        let s = established(createGame({ seed: 6, homeId: 'na' }));
+        let p = getPlayer(s);
+        p.cash = 50_000_000;
+        p.funds.growth = 50_000_000;
+        p.completed = {};
+        p.staff['growth@na'] = 6;
+        const full = projectCrew(p, 'online_ads', 'na');
+        // Bought with a crew of 2: it takes as long as two people take, and four stay free.
+        const slow = initiativeDuration(p, 'online_ads', 'na', 2);
+        expect(slow).toBe(Math.ceil((actionPlan(p, 'online_ads', 'na').months * full) / 2 - 1e-9));
+        s = applyCommand(s, { type: 'startInitiative', defId: 'online_ads', countryId: 'na', crew: 2 }).state;
+        p = getPlayer(s);
+        const a = p.active[0];
+        expect(a.crew).toBe(2);
+        expect(crewFor(p, a)).toBe(2);
+        // A second project gets what the first does not use, not just half the team.
+        expect(crewShares(p, 'growth@na', [full])).toEqual([2, Math.min(full, 4)]);
+        // Turned back up to the full crew, and the limit is gone.
+        s = applyCommand(s, { type: 'setCrew', uid: a.uid, crew: a.people }).state;
+        p = getPlayer(s);
+        expect(p.active[0].crew).toBeUndefined();
+        expect(crewFor(p, p.active[0])).toBe(Math.min(a.people, 6));
+        expect(applyCommand(s, { type: 'setCrew', uid: a.uid, crew: 0 }).ok).toBe(false);
+        expect(applyCommand(s, { type: 'setCrew', uid: a.uid, crew: a.people + 1 }).ok).toBe(false);
+    });
+});
+
+describe('cancelling a project', () => {
+    it('gives back the share of the price not yet worked, to the cash and the fund', () => {
+        let s = established(createGame({ seed: 6, homeId: 'na' }));
+        let p = getPlayer(s);
+        p.cash = 50_000_000;
+        p.funds.growth = 50_000_000;
+        s = applyCommand(s, { type: 'startInitiative', defId: 'online_ads', countryId: 'na' }).state;
+        p = getPlayer(s);
+        const a = p.active[0];
+        // Untouched, all of it comes back.
+        expect(cancelRefund(a)).toBe(a.cost);
+        a.work = a.total / 4;
+        const back = Math.floor(a.cost / 4 / 1000) * 1000;
+        expect(cancelRefund(a)).toBe(back);
+        const { cash } = p;
+        const fund = p.funds.growth;
+        s = applyCommand(s, { type: 'cancelInitiative', uid: a.uid }).state;
+        p = getPlayer(s);
+        expect(p.active).toHaveLength(0);
+        expect(p.cash - cash).toBe(back);
+        expect(p.funds.growth - fund).toBe(back);
+        expect(p.completed['online_ads@na'] ?? 0).toBe(0);
+        expect(applyCommand(s, { type: 'cancelInitiative', uid: a.uid }).ok).toBe(false);
+        // It can be bought again afterwards.
+        expect(initiativeBlocker(p, 'online_ads', 'na')).toBeNull();
     });
 });
 

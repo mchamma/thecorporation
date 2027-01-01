@@ -236,5 +236,27 @@ export function difficultyShare(state: GameState): number {
  * game itself it can always be reached, and it flattens when a mature company's growth does.
  */
 export function expectedPrice(state: GameState): number {
-    return referencePrice(state) * difficultyShare(state);
+    return expectation(state).price;
+}
+
+/** Profit of the last twelve months for each share in issue; 0 before a full year is on the books. */
+export function earningsPerShare(state: GameState): number {
+    if (state.history.length < 12) return 0;
+    return sum(state.history.slice(-12), (h) => h.profit) / state.stock.shares;
+}
+
+/** The P/E the board expects of a growth company at this game's difficulty. */
+export function expectedPE(state: GameState): number {
+    return K.expectedPE[state.difficulty ?? 'normal'];
+}
+
+/**
+ * What the board expects and why: the price for the date, or, when that is higher, what a growth
+ * company earning this much should trade at. `basis` says which of the two is asking.
+ */
+export function expectation(state: GameState): { price: number; basis: 'date' | 'earnings'; pe: number } {
+    const byDate = referencePrice(state) * difficultyShare(state);
+    const pe = expectedPE(state);
+    const byEarnings = earningsPerShare(state) * pe;
+    return byEarnings > byDate ? { price: byEarnings, basis: 'earnings', pe } : { price: byDate, basis: 'date', pe };
 }

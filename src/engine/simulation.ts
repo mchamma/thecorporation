@@ -10,7 +10,7 @@ import { runCompetitors } from './competition';
 import { updateBoard } from './board';
 import { resolveDecision, rollEvent } from './events';
 import { closeMonth, emptyFinancials, repayLoan, takeLoan, takeTermLoan } from './finance';
-import { hireFirm, progressInitiatives, startInitiative } from './initiatives';
+import { cancelInitiative, hireFirm, progressInitiatives, setCrew, startInitiative } from './initiatives';
 import { setShifts, syncCapacity } from './factory';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
@@ -186,9 +186,13 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
     if (state.status !== 'playing') return 'The game is over';
     switch (cmd.type) {
         case 'startInitiative':
-            return startInitiative(state, player, cmd.defId, cmd.countryId);
+            return startInitiative(state, player, cmd.defId, cmd.countryId, cmd.crew);
+        case 'setCrew':
+            return setCrew(player, cmd.uid, cmd.crew);
         case 'hireFirm':
             return hireFirm(player, cmd.uid);
+        case 'cancelInitiative':
+            return cancelInitiative(player, cmd.uid);
         case 'answerClaim':
             return answerClaim(state, player, cmd.uid, cmd.settle);
         case 'setPricePosition':

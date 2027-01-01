@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { budgetLeft } from '../engine/budget';
 import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { COMBOS, DEPTS, FUNDS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
@@ -19,6 +18,7 @@ import {
     firmBlocker,
     firmBusy,
     firmName,
+    cancelRefund,
     firmOffer,
     initiativeBlocker,
     initiativeCost,
@@ -64,7 +64,9 @@ import {
     teamProjects,
     crewFor,
     coveredBy,
-    crewOn,
+    crewCap,
+    crewShares,
+    crewWith,
     financeTeam,
     onLoan,
     consultantCost,
@@ -167,7 +169,16 @@ interface Pick {
     on: boolean;
     run: () => void;
 }
+/** The crew dial on a project: how many people to put on it, and what that choice costs and takes. */
+interface Dial {
+    min: number;
+    max: number;
+    value: number;
+    note: string;
+    set: (n: number) => void;
+}
 interface Inspector {
+    dial?: Dial;
     icon: string;
     /** Name of the person shown, for their portrait in place of the icon. */
     avatar?: string;
@@ -563,9 +574,17 @@ const note = ref('');
 /** The player asked for another factory while the ones here are half empty, and is being asked if they are sure. */
 /** The memo opened in an officer's pane: the rest show a title and the start of their text. */
 const openMemo = ref<number | null>(null);
+/** The running project whose cancellation is waiting for a second tap, by uid. */
+const cancelling = ref<number | null>(null);
+/** Where the crew dial has been moved to on the project on screen; null until it is touched. */
+const crewPick = ref<number | null>(null);
 watch(
     () => [selected.value, props.dept, props.finance],
-    () => (openMemo.value = null)
+    () => {
+        openMemo.value = null;
+        cancelling.value = null;
+        crewPick.value = null;
+    }
 );
 const doubting = ref(false);
 watch(
@@ -740,17 +759,15 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
         if (a) {
             out.progress = progressOf(a);
             if (!isCapex(a.defId)) {
-                const key = teamFor(p.value, a.defId, a.countryId);
-                rightSize(
+                runningDial(out, a);
+                keepRunning(
                     out,
-                    key,
-                    a.people,
-                    teamProjects(p.value, key).length,
-                    (c) => projectEta(c, a),
-                    a.defId === 'nextgen' ? 0 : supportNeedSoon(p.value, key)
+                    teamFor(p.value, a.defId, a.countryId),
+                    a.defId === 'nextgen' ? 0 : supportNeedSoon(p.value, teamFor(p.value, a.defId, a.countryId))
                 );
             }
             firmAction(out, a);
+            cancelAction(out, a);
         }
     } else if (tile.state === 'upcoming')
         out.status = defId === 'nextgen' ? `Launch generation ${index + 1} first` : `Finish level ${index} first`;
@@ -769,65 +786,156 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
                     `Law firms take notice: the lawsuits meter (Legal) would settle at ${then}, from ${now}`
                 );
         }
-        out.why = initiativeBlocker(p.value, defId, w) ?? '';
-        const buy = () => cmd({ type: 'startInitiative', defId, countryId: w });
-        out.actions.push({ label: 'Buy', primary: true, disabled: !!out.why || !playing.value, run: buy });
-        if (!isCapex(defId)) {
-            const key = teamFor(p.value, defId, w);
-            rightSize(
-                out,
-                key,
-                projectCrew(p.value, defId, w),
-                teamProjects(p.value, key).length + 1,
-                (c) => initiativeDuration(c, defId, w),
-                defId === 'nextgen' ? 0 : supportNeed(p.value, key, levelsUnderWay(p.value, key) + 1)
-            );
-        }
+        buyWithCrew(out, defId, w);
     }
     return out;
 }
 
-/**
- * Hiring from the action itself, so sizing a team to a project does not mean a trip to Team: one
- * button for exactly the people the project is short of for full speed, with the time it would then
- * take. At full speed already, it offers the people the level will need to keep running instead.
- * When the fund or the cash cannot pay for all of them it offers as many as they can.
- */
-function rightSize(
-    out: Inspector,
-    key: string,
-    full: number,
-    sharing: number,
-    eta: (c: Company) => number,
-    upkeepAfter: number
-) {
-    const c = p.value;
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+/** The company as it would be with more people on one team, recruiting paid for. */
+function grown(key: string, people: number, patch: Partial<Company> = {}): Company {
+    const c = toRaw(p.value);
+    const cost = people ? hireCost(c, key, 1, people) : 0;
     const seat = teamSeat(key);
-    if (!c.officers[seat]) return;
-    const size = teamSize(c, key);
-    const spare = size - supportNeed(c, key) - onLoan(c, key);
-    const gap = Math.ceil(full * Math.max(1, sharing) - spare - 1e-9);
-    const want = gap > 0 ? gap : Math.max(0, upkeepAfter - size);
+    return {
+        ...c,
+        staff: { ...c.staff, [key]: teamSize(c, key) + people },
+        funds: { ...c.funds, [seat]: c.funds[seat] - cost },
+        cash: c.cash - cost,
+        ...patch
+    };
+}
+/** Fewest people to hire for `crew(company)` to reach `want`. */
+function hiresFor(key: string, want: number, crew: (c: Company) => number, patch: Partial<Company> = {}): number {
+    const c = p.value;
+    const short = Math.max(0, supportNeed(c, key) + onLoan(c, key) - teamSize(c, key));
+    const most = short + want * (teamProjects(c, key).length + 1) + 1;
+    for (let n = 0; n <= most; n++) if (crew(grown(key, n, patch)) >= want - 1e-9) return n;
+    return most;
+}
+const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+
+/**
+ * The crew dial before a project is bought. It starts at the people the team can put on it today;
+ * turned up, Buy hires exactly what is missing and starts the project in one go; turned down, the
+ * project is kept to fewer people and the rest stay free.
+ */
+function buyWithCrew(out: Inspector, defId: InitiativeEffect, w: string | undefined) {
+    const c = p.value;
+    const key = teamFor(c, defId, w);
+    const full = projectCrew(c, defId, w);
+    const start = clamp(Math.ceil(crewWith(c, key, full) - 1e-9), 1, full);
+    const crew = clamp(crewPick.value ?? start, 1, full);
+    const hire = crew > start ? hiresFor(key, crew, (x) => crewWith(x, key, crew)) : 0;
+    const then = grown(key, hire);
+    const months = initiativeDuration(then, defId, w, crew);
+    const planned = +actionPlan(c, defId, w).months.toFixed(1);
+    const why = (hire ? hireBlocker(c, key, 1, hire) : null) ?? initiativeBlocker(then, defId, w) ?? '';
+    out.why = why;
+    if (full > 1 && c.officers[teamSeat(key)])
+        out.dial = {
+            min: 1,
+            max: full,
+            value: crew,
+            note: hire
+                ? `Hire ${hire}: ${money(hireCost(c, key, 1, hire))} + ${money(hire * salaryOf(c, key))}/mo`
+                : crew < start
+                  ? `${people(start - crew)} stay free for other work`
+                  : crew >= full
+                    ? 'Full speed with the people you have'
+                    : 'The people you have free today',
+            set: (n) => (crewPick.value = clamp(n, 1, full))
+        };
+    // The dial has been moved: the time on the bar is the time for this crew.
+    if (crew !== start && Number.isFinite(months)) {
+        out.status =
+            months > Math.ceil(planned - 1e-9)
+                ? `Takes ${months} mo with ${people(crew)} · ${planned} at full speed`
+                : `Takes ${months} mo`;
+        out.progress = { done: 0, stalled: months > Math.ceil(planned - 1e-9), label: `${months} mo` };
+    }
+    out.actions.push({
+        label: hire ? `Hire ${hire} and buy` : 'Buy',
+        sub: hire ? `${people(crew)} on it · ${months} mo` : undefined,
+        primary: true,
+        disabled: !!why || !playing.value,
+        run: () => {
+            if (hire && !cmd({ type: 'hire', team: key, people: hire })) return;
+            cmd({ type: 'startInitiative', defId, countryId: w, crew: crew < full ? crew : undefined });
+            crewPick.value = null;
+        }
+    });
+    if (!hire && defId !== 'nextgen') keepRunning(out, key, supportNeed(c, key, levelsUnderWay(c, key) + 1));
+}
+
+/**
+ * The crew dial on a running project. Turned up, it hires what the project is short of; turned
+ * down, it releases people to the team: they stay on the payroll, free for other work.
+ */
+function runningDial(out: Inspector, a: ActiveInitiative) {
+    const c = p.value;
+    const key = teamFor(c, a.defId, a.countryId);
+    if (a.people <= 1 || !c.officers[teamSeat(key)]) return;
+    const now = crewFor(c, a);
+    const cap = crewCap(a);
+    const start = now >= cap - 1e-9 ? cap : clamp(Math.ceil(now - 1e-9), 1, cap);
+    const crew = clamp(crewPick.value ?? start, 1, a.people);
+    // The project as it would be with the dial's crew, for the time that gives.
+    const active = c.active.map((x) => (x.uid === a.uid ? { ...x, crew } : x));
+    const mine = active.find((x) => x.uid === a.uid)!;
+    const hire = crew > start ? hiresFor(key, crew, (x) => crewFor(x, mine), { active }) : 0;
+    const from = projectEta(c, a);
+    const to = projectEta(grown(key, hire, { active }), mine);
+    const time = Number.isFinite(from) ? `${from} → ${to} mo` : `${to} mo`;
+    out.dial = {
+        min: 1,
+        max: a.people,
+        value: crew,
+        note:
+            crew === start
+                ? crew >= a.people
+                    ? 'Full speed'
+                    : `${people(crew)} on it · ${etaText(from)}`
+                : hire
+                  ? `${time} · hire ${hire}: ${money(hireCost(c, key, 1, hire))} + ${money(hire * salaryOf(c, key))}/mo`
+                  : crew > start
+                    ? `${time} · from the people free on the team`
+                    : `${time} · ${people(start - crew)} go back to the team, still on the payroll`,
+        set: (n) => (crewPick.value = clamp(n, 1, a.people))
+    };
+    if (crew === start) return;
+    const blocker = hire ? hireBlocker(c, key, 1, hire) : null;
+    out.actions.push({
+        over: 'Crew',
+        label: hire
+            ? `Hire ${hire} · crew of ${crew}`
+            : crew > start
+              ? `Put ${people(crew)} on it`
+              : `Release ${start - crew} to the team`,
+        sub: blocker ?? time,
+        primary: true,
+        disabled: !playing.value || !!blocker,
+        run: () => {
+            if (hire && !cmd({ type: 'hire', team: key, people: hire })) return;
+            cmd({ type: 'setCrew', uid: a.uid, crew });
+            crewPick.value = null;
+        }
+    });
+}
+
+/** A hire button for the people a finished level will need to keep running, when the team is short of them. */
+function keepRunning(out: Inspector, key: string, upkeepAfter: number) {
+    const c = p.value;
+    if (!c.officers[teamSeat(key)]) return;
+    const want = Math.max(0, upkeepAfter - teamSize(c, key));
     if (want <= 0) return;
-    const afford = Math.floor(Math.min(budgetLeft(c, seat), c.cash) / hireCost(c, key, 1, 1));
-    const fits = Math.max(0, Math.min(want, afford, RULES.staff.maxTeam - size));
-    const people = fits || want;
-    const blocker = hireBlocker(c, key, 1, people);
-    const grown = { ...toRaw(c), staff: { ...c.staff, [key]: size + people } } as Company;
-    const from = eta(c);
-    const to = eta(grown);
-    const time = gap <= 0 ? '' : Number.isFinite(from) ? `${from} → ${to} mo · ` : `${to} mo · `;
+    const blocker = hireBlocker(c, key, 1, want);
     out.actions.push({
         over: 'Team',
-        label:
-            gap <= 0
-                ? `Hire ${people} to keep it running`
-                : people < want
-                  ? `Hire ${people}: all you can afford now`
-                  : `Hire ${people} for full speed`,
-        sub: blocker ?? `${time}${money(hireCost(c, key, 1, people))} + ${money(people * salaryOf(c, key))}/mo`,
+        label: `Hire ${want} to keep it running`,
+        sub: blocker ?? `${money(hireCost(c, key, 1, want))} + ${money(want * salaryOf(c, key))}/mo`,
         disabled: !playing.value || !!blocker,
-        run: () => cmd({ type: 'hire', team: key, people })
+        run: () => cmd({ type: 'hire', team: key, people: want })
     });
 }
 
@@ -918,6 +1026,7 @@ function inspectBuild(defId: 'factory' | 'line'): Inspector {
         out.status = waits ? 'Ready · opens when the factory does' : `Building · ${etaText(projectEta(p.value, a))}`;
         out.progress = progressOf(a);
         if (!waits) firmAction(out, a);
+        if (!waits) cancelAction(out, a);
         return out;
     }
     out.price = money(initiativeCost(p.value, defId, w));
@@ -991,6 +1100,35 @@ const progressOf = (a: ActiveInitiative) => ({
 const etaText = (months: number) => (Number.isFinite(months) ? `${months} mo left` : 'stalled: nobody on the team');
 
 /** A hire button for an exact number of people; a refusal is explained under the buttons. */
+/**
+ * Stopping a running project: the share of its price not yet worked comes back, the rest is lost.
+ * It takes two taps, with the loss spelled out on the second.
+ */
+function cancelAction(out: Inspector, a: ActiveInitiative) {
+    const back = cancelRefund(a);
+    if (cancelling.value !== a.uid) {
+        out.actions.push({
+            label: 'Cancel project',
+            sub: `Get back ${money(back)} of ${money(a.cost)}`,
+            disabled: !playing.value,
+            run: () => (cancelling.value = a.uid)
+        });
+        return;
+    }
+    out.actions.push({
+        over: `Loses the ${money(a.cost - back)} already spent`,
+        label: 'Yes, cancel it',
+        sub: `${money(back)} comes back`,
+        primary: true,
+        disabled: !playing.value,
+        run: () => {
+            cancelling.value = null;
+            cmd({ type: 'cancelInitiative', uid: a.uid });
+        }
+    });
+    out.actions.push({ label: 'Keep going', run: () => (cancelling.value = null) });
+}
+
 /** A running action can be handed to a consulting firm once, to finish sooner for a one-off fee. */
 function firmAction(out: Inspector, a: ActiveInitiative) {
     const firm = firmName(p.value, a);
@@ -998,6 +1136,8 @@ function firmAction(out: Inspector, a: ActiveInitiative) {
         out.facts.push(`🏢 ${firmName(p.value, a)} is on this`);
         return;
     }
+    // Firms are only offered on the long jobs: on anything shorter the button would be noise.
+    if (isCapex(a.defId) || !(projectEta(p.value, a) > RULES.firm.minMonths)) return;
     // A firm works on one action at a time and takes a break between jobs.
     const busy = firmBusy(p.value, a);
     if (busy && !isCapex(a.defId)) {
@@ -1092,7 +1232,7 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
               }
             : undefined;
     // What the project would get: an equal share of the people not busy keeping things running.
-    const got = crewOn(p.value, key, full, sharing);
+    const got = crewWith(p.value, key, full);
     // With nobody free the chief does it alone: said in words, so the long wait has a reason on screen.
     const solo = coveredBy(p.value, key);
     const alone = solo ? `your ${ROLES[solo].title} working alone` : '';
@@ -1828,15 +1968,11 @@ const teamMeter = computed<Meter>(() => {
 function teamSplit(c: Company, key: string, extra = 0) {
     const have = teamSize(c, key);
     const upkeep = Math.min(have, supportNeed(c, key));
-    const running = teamProjects(c, key);
-    const n = running.length + (extra ? 1 : 0);
-    const crews = running.reduce((sum, a) => sum + (extra ? crewOn(c, key, a.people, n) : crewFor(c, a)), 0);
+    // Everything the team is building, with the extra project started alongside when there is one.
+    const crews = crewShares(c, key, extra ? [extra] : []).reduce((sum, n) => sum + n, 0);
     // People lent to a market that is opening are spoken for until it opens.
     const loan = Math.min(have - upkeep, onLoan(c, key));
-    const building = Math.min(
-        have - upkeep - loan,
-        Math.round((crews + (extra ? crewOn(c, key, extra, n) : 0)) * 10) / 10
-    );
+    const building = Math.min(have - upkeep - loan, Math.round(crews * 10) / 10);
     return { have, upkeep, loan, building, free: Math.round((have - upkeep - loan - building) * 10) / 10 };
 }
 /** A phone's appeal in the player's home market: the phone itself, less being dated, plus Design and Performance. */
@@ -2551,6 +2687,40 @@ const alert = computed(() => {
                                 {{ c.label }}
                                 <small v-if="c.sub">{{ c.sub }}</small>
                             </button>
+                        </div>
+                        <div v-if="inspector.dial" class="insp-dial">
+                            <div class="dial-head">
+                                <span>👥 Crew</span>
+                                <b>{{ inspector.dial.value }} of {{ inspector.dial.max }}</b>
+                            </div>
+                            <div class="dial-row">
+                                <button
+                                    class="btn"
+                                    aria-label="One person fewer"
+                                    :disabled="inspector.dial.value <= inspector.dial.min"
+                                    @click="inspector.dial.set(inspector.dial.value - 1)"
+                                >
+                                    −
+                                </button>
+                                <input
+                                    type="range"
+                                    step="1"
+                                    aria-label="People on this project"
+                                    :min="inspector.dial.min"
+                                    :max="inspector.dial.max"
+                                    :value="inspector.dial.value"
+                                    @input="inspector.dial.set(+($event.target as HTMLInputElement).value)"
+                                />
+                                <button
+                                    class="btn"
+                                    aria-label="One person more"
+                                    :disabled="inspector.dial.value >= inspector.dial.max"
+                                    @click="inspector.dial.set(inspector.dial.value + 1)"
+                                >
+                                    +
+                                </button>
+                            </div>
+                            <small class="muted">{{ inspector.dial.note }}</small>
                         </div>
                         <div v-if="inspector.actions.length" class="insp-actions">
                             <button

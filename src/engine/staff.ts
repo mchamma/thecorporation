@@ -284,15 +284,40 @@ export function freePeople(company: Company, key: string): number {
 }
 
 /**
- * People working on one project this month. A team splits its free people equally between its running
- * projects, and a project cannot use more than its full-speed crew. `sharing` is how many projects the
- * team is split between (defaults to what it runs now). Rivals always field the full crew.
+ * The most people a project may use: its full-speed crew, or fewer when the CEO has dialled it down.
  */
-export function crewOn(company: Company, key: string, people: number, sharing?: number): number {
-    if (!company.isPlayer) return people;
-    const n = Math.max(1, sharing ?? teamProjects(company, key).length);
+export function crewCap(a: ActiveInitiative): number {
+    return Math.max(1, Math.min(a.people, a.crew ?? a.people));
+}
+
+/** Hands shared out equally, nobody getting more than their cap: what one cannot use goes to the others. */
+function shareOut(hands: number, caps: number[]): number[] {
+    const out = caps.map(() => 0);
+    const order = caps.map((_, i) => i).sort((a, b) => caps[a] - caps[b]);
+    let left = Math.max(0, hands);
+    order.forEach((i, k) => {
+        out[i] = Math.min(caps[i], left / (order.length - k));
+        left -= out[i];
+    });
+    return out;
+}
+
+/**
+ * People on each of a team's running projects this month, in the order they run, followed by what
+ * projects of the `extra` crews would get if they were started too. The team's free people are
+ * shared equally, no project taking more than its crew, and what one cannot use goes to the rest.
+ * With nobody free, a settled chief puts in one person's worth. Rivals always field the full crew.
+ */
+export function crewShares(company: Company, key: string, extra: number[] = []): number[] {
+    const caps = [...teamProjects(company, key).map(crewCap), ...extra];
+    if (!company.isPlayer) return caps;
     const free = freePeople(company, key);
-    return Math.min(people, (free > 0 ? free : coveredBy(company, key) ? S.officerCrew : 0) / n);
+    return shareOut(free > 0 ? free : coveredBy(company, key) ? S.officerCrew : 0, caps);
+}
+
+/** People a project of this crew would get if the team started it now, alongside what it runs. */
+export function crewWith(company: Company, key: string, crew: number): number {
+    return crewShares(company, key, [crew])[teamProjects(company, key).length];
 }
 
 /**
@@ -325,9 +350,10 @@ export function projectEta(company: Company, a: ActiveInitiative): number {
 
 /** People a project gets this month. */
 export function crewFor(company: Company, a: ActiveInitiative): number {
-    return CAPEX.has(a.defId) || lent(company, a)
-        ? a.people
-        : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
+    if (CAPEX.has(a.defId) || lent(company, a)) return a.people;
+    const key = teamFor(company, a.defId, a.countryId);
+    const at = teamProjects(company, key).findIndex((x) => x.uid === a.uid);
+    return at < 0 ? crewWith(company, key, crewCap(a)) : crewShares(company, key)[at];
 }
 
 /** The levels a team holds among its tracks. */

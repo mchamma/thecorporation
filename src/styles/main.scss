@@ -4678,3 +4678,43 @@ input.switch {
     font-size: 11px;
     white-space: nowrap;
 }
+
+/* The crew dial on a project: a slider with a step button either side, big enough for a thumb. */
+.insp-dial {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line, #2c3848);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+
+    .dial-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+    }
+
+    .dial-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+
+        .btn {
+            flex: 0 0 40px;
+            height: 40px;
+            padding: 0;
+            font-size: 20px;
+            line-height: 1;
+        }
+
+        input[type='range'] {
+            flex: 1;
+            min-width: 0;
+            height: 40px;
+            accent-color: var(--accent, #2f8cff);
+            touch-action: pan-y;
+        }
+    }
+}

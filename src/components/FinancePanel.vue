@@ -463,6 +463,12 @@ const cashLines = computed(() => [
                             ><b :class="{ neg: books.year.profit < 0 }">{{ money(books.year.profit) }}</b>
                         </div>
                         <div class="tile">
+                            <label>Net income %</label
+                            ><b :class="{ neg: books.year.profit < 0 }">{{
+                                books.year.revenue > 0 ? pct(books.year.profit / books.year.revenue) : '—'
+                            }}</b>
+                        </div>
+                        <div class="tile">
                             <label>Phones sold</label><b>{{ num(books.year.units) }}</b>
                         </div>
                         <div class="tile">

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { MOODS, moodIndex } from '../engine/board';
 import { actionsReady } from '../engine/ceo';
 import { shareStanding } from '../engine/scoring';
-import { expectedPrice } from '../engine/stock';
+import { expectation } from '../engine/stock';
 import { BAND_NAMES, SCRUTINY_KINDS } from '../engine/scrutiny';
 import { musicOn, toggleMusic } from '../services/music';
 import { scrutinyBand } from '../engine/tracks';
@@ -30,15 +30,20 @@ const ready = computed(() => actionsReady(game.state!, p.value));
 const standing = computed(() => shareStanding(game.state!));
 /** The share price the board expects by now, and how the real one compares: the gap drives its mood. */
 const expected = computed(() => {
-    const want = expectedPrice(game.state!);
+    const { price: want, basis, pe } = expectation(game.state!);
     const ratio = o.value.price / want;
+    // Which yardstick is asking: the date, or what these earnings should be worth.
+    const what =
+        basis === 'earnings'
+            ? `the ${pe}× earnings the board expects of a growth company`
+            : 'what the board expects by now';
     return {
         text: want < 100 ? want.toFixed(2) : Math.round(want).toLocaleString('en-US'),
         tone: ratio >= 1 ? 'good' : ratio >= 0.5 ? 'warn' : 'bad',
         note:
             ratio >= 1
-                ? `${Math.round((ratio - 1) * 100)}% ahead of what the board expects by now`
-                : `${Math.round((1 - ratio) * 100)}% behind what the board expects by now`
+                ? `${Math.round((ratio - 1) * 100)}% ahead of ${what}`
+                : `${Math.round((1 - ratio) * 100)}% behind ${what}`
     };
 });
 const SPEEDS = [

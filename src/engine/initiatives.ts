@@ -6,7 +6,7 @@ import { boost, emptySeats, ROLES, seatOf, vacancyBlocker } from './officers';
 import {
     crewFor,
     coveredBy,
-    crewOn,
+    crewWith,
     freePeople,
     openTeams,
     projectEta,
@@ -18,7 +18,6 @@ import {
     skillOf,
     skillSaving,
     teamFor,
-    teamProjects,
     teamRegion,
     teamSize,
     teamKey,
@@ -154,14 +153,20 @@ export function projectCrew(company: Company, defId: InitiativeEffect, countryId
  * the people the team could put on it alongside what it already runs. With nobody free its chief does
  * one person's worth alone; Infinity when there is no settled chief either.
  */
-export function initiativeDuration(company: Company, defId: InitiativeEffect, countryId?: string): number {
+export function initiativeDuration(
+    company: Company,
+    defId: InitiativeEffect,
+    countryId?: string,
+    /** Fewer people than the full-speed crew, when the CEO wants it that way. */
+    limit?: number
+): number {
     const plan = actionPlan(company, defId, countryId);
     if (!company.isPlayer) return plan.months;
     // Construction is contracted out, and a market entry has its people lent to it: both run at full speed.
     if (isCapex(defId) || defId === 'entry') return plan.months;
     const team = teamFor(company, defId, countryId);
     const full = projectCrew(company, defId, countryId);
-    const crew = crewOn(company, team, full, teamProjects(company, team).length + 1);
+    const crew = crewWith(company, team, Math.max(1, Math.min(full, limit ?? full)));
     return crew > 0 ? Math.max(1, Math.ceil((plan.months * full) / crew - 1e-9)) : Infinity;
 }
 
@@ -280,7 +285,9 @@ export function startInitiative(
     state: GameState,
     company: Company,
     defId: InitiativeEffect,
-    countryId?: string
+    countryId?: string,
+    /** The most people to put on it, when fewer than the full-speed crew. */
+    crew?: number
 ): string | null {
     const blocker = initiativeBlocker(company, defId, countryId);
     if (blocker) return blocker;
@@ -310,8 +317,26 @@ export function startInitiative(
         work,
         total: work,
         people,
-        cost
+        cost,
+        ...(company.isPlayer && !isCapex(defId) && defId !== 'entry' && validCrew(crew, people) && crew! < people
+            ? { crew }
+            : {})
     });
+    return null;
+}
+
+const validCrew = (crew: number | undefined, people: number) =>
+    crew !== undefined && Number.isInteger(crew) && crew >= 1 && crew <= people;
+
+/** Set how many people a running project may use: fewer than its crew leaves the rest free for other work. */
+export function setCrew(company: Company, uid: number, crew: number): string | null {
+    const a = company.active.find((x) => x.uid === uid);
+    if (!a) return 'That action is no longer running';
+    if (isCapex(a.defId)) return 'Construction is contracted out';
+    if (a.defId === 'entry') return 'A market entry runs on people lent to it';
+    if (!validCrew(crew, a.people)) return `A crew here is 1 to ${a.people} people`;
+    if (crew < a.people) a.crew = crew;
+    else delete a.crew;
     return null;
 }
 
@@ -440,6 +465,8 @@ export function firmOffer(
     const crew = crewFor(company, a);
     if (!(crew > 0)) return null;
     const from = projectEta(company, a);
+    // Firms are for the long jobs: a short one is not worth their while.
+    if (from <= RULES.firm.minMonths) return null;
     const to = Math.max(1, Math.ceil(from * RULES.firm.speed));
     if (to >= from) return null;
     const work = Math.min(a.work, to * crew);
@@ -459,6 +486,8 @@ export function firmBlocker(company: Company, a: ActiveInitiative): string | nul
     const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
     if (vacant) return vacant;
     if (!(crewFor(company, a) > 0)) return 'Nobody is working on this: hire the team first';
+    if (projectEta(company, a) <= RULES.firm.minMonths)
+        return `A firm only takes on a project with more than ${RULES.firm.minMonths} months left`;
     const offer = firmOffer(company, a);
     if (!offer) return 'This finishes next month anyway';
     const fund = seatOf(def.dept, def.id);
@@ -526,6 +555,27 @@ function updateFirms(state: GameState, company: Company, events: GameEvent[]): v
         text: `They are offering ${Math.round(RULES.firm.pitchDiscount * 100)}% off their fee to speed up ${INITIATIVE_BY_ID[a.defId].name}${where}, for the next ${RULES.firm.pitchMonths} months.`,
         countryId: a.countryId
     });
+}
+
+/**
+ * What stopping a running action gives back: its price for the share of the work not yet done, to
+ * the thousand. The rest is spent and lost, as is any consulting firm's fee.
+ */
+export function cancelRefund(a: ActiveInitiative): number {
+    return a.total > 0 ? Math.floor((a.cost * Math.max(0, a.work)) / a.total / 1000) * 1000 : 0;
+}
+
+/** Stop a running action. The unspent share of its price goes back to the cash and to the fund it came from. */
+export function cancelInitiative(company: Company, uid: number): string | null {
+    const a = company.active.find((x) => x.uid === uid);
+    if (!a) return 'That action is no longer running';
+    const def = INITIATIVE_BY_ID[a.defId];
+    const back = cancelRefund(a);
+    company.cash += back;
+    company.monthSpend -= back;
+    if (!isCapex(a.defId)) spendFrom(company, seatOf(def.dept, def.id), -back);
+    company.active = company.active.filter((x) => x.uid !== uid);
+    return null;
 }
 
 /** Bring a consulting firm in on one running action: a one-off fee, and the time left is cut. */
