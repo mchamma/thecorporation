@@ -16,7 +16,9 @@ import {
     teamFor,
     teamProjects,
     teamRegion,
-    teamSize
+    teamSize,
+    teamKey,
+    entryDraw
 } from './staff';
 import { DEPTS, INITIATIVE_BY_ID } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
@@ -29,7 +31,7 @@ import {
     hasCombo,
     entryCompliance,
     isRegionalTrack,
-    isRegulated,
+    entryComplianceNeed,
     isWealthy,
     lvl,
     regionScale,
@@ -147,7 +149,8 @@ export function projectCrew(company: Company, defId: InitiativeEffect, countryId
 export function initiativeDuration(company: Company, defId: InitiativeEffect, countryId?: string): number {
     const plan = actionPlan(company, defId, countryId);
     if (!company.isPlayer) return plan.months;
-    if (isCapex(defId)) return plan.months;
+    // Construction is contracted out, and a market entry has its people lent to it: both run at full speed.
+    if (isCapex(defId) || defId === 'entry') return plan.months;
     const team = teamFor(company, defId, countryId);
     const full = projectCrew(company, defId, countryId);
     const crew = crewOn(company, team, full, teamProjects(company, team).length + 1);
@@ -163,10 +166,10 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
         const present = company.markets[countryId].present;
         if (def.id === 'entry' && present) return 'Already operating here';
         if (def.id !== 'entry' && !present) return 'Enter this market first';
-        if (def.id === 'entry' && isRegulated(countryId) && entryCompliance(company) < 2)
-            return `Regulated market: needs Compliance level 2${company.isPlayer ? ' in your home region' : ''}`;
-        if (def.id === 'entry' && entryCompliance(company) < 1)
-            return `Needs Compliance level 1${company.isPlayer ? ' in your home region' : ''} before expanding abroad`;
+        if (def.id === 'entry' && entryCompliance(company) < entryComplianceNeed(company, countryId)) {
+            const need = entryComplianceNeed(company, countryId);
+            return `${need > 1 ? 'A region far from home' : 'A region next door'}: needs Compliance level ${need}${company.isPlayer ? ' in your home region' : ''}`;
+        }
         if (def.id === 'entry' && scrutinyBand(company, 'regulators') >= 2)
             return 'Regulators have frozen new market entries (scrutiny 60+)';
     }
@@ -205,6 +208,16 @@ export function initiativeBlocker(company: Company, defId: InitiativeEffect, cou
             const missing = emptySeats(company);
             if (missing.length)
                 return `A new market needs the full leadership team: hire a ${missing.map((s) => ROLES[s].title).join(', ')}`;
+            // One set of books before the company runs in a second region.
+            if (lvl(company, 'audit') < 1) return 'Needs an ERP system first (Audit level 1, in Finance)';
+            // Operations and Legal each lend people for as long as the market takes to open.
+            const names = { growth: 'Marketing', operations: 'Operations', governance: 'Legal' };
+            for (const dept of ['growth', 'operations', 'governance'] as const) {
+                const key = teamKey(dept, company.homeId);
+                const need = entryDraw(company, key);
+                const free = freePeople(company, key);
+                if (free < need) return `Needs ${need} free people on your home ${names[dept]} team (it has ${free})`;
+            }
         }
         // Nothing new starts in a department without its chief.
         const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
@@ -400,7 +413,7 @@ function complete(state: GameState, company: Company, a: ActiveInitiative, event
 export function firmOffer(
     company: Company,
     a: ActiveInitiative
-): { from: number; to: number; work: number; fee: number } | null {
+): { from: number; to: number; work: number; fee: number; discount: number } | null {
     if (isCapex(a.defId) || a.firm) return null;
     const crew = crewFor(company, a);
     if (!(crew > 0)) return null;
@@ -409,14 +422,18 @@ export function firmOffer(
     if (to >= from) return null;
     const work = Math.min(a.work, to * crew);
     // Priced on the action, not on salaries: the share of the whole job the firm takes over.
-    const fee = Math.ceil((a.cost * RULES.firm.costShare * ((a.work - work) / a.total)) / 1000) * 1000;
-    return { from, to, work, fee };
+    // A firm that pitched for the work takes its discount off.
+    const discount = a.pitch?.discount ?? 0;
+    const fee = Math.ceil((a.cost * RULES.firm.costShare * (1 - discount) * ((a.work - work) / a.total)) / 1000) * 1000;
+    return { from, to, work, fee, discount };
 }
 
 export function firmBlocker(company: Company, a: ActiveInitiative): string | null {
     const def = INITIATIVE_BY_ID[a.defId];
     if (isCapex(a.defId)) return 'Construction cannot be rushed';
     if (a.firm) return `${firmName(company, a)} is already on this`;
+    const busy = firmBusy(company, a);
+    if (busy) return busy;
     const vacant = vacancyBlocker(company, seatOf(def.dept, def.id));
     if (vacant) return vacant;
     if (!(crewFor(company, a) > 0)) return 'Nobody is working on this: hire the team first';
@@ -440,6 +457,55 @@ export function firmName(company: Company, a: { defId: InitiativeEffect; country
     return names[region]?.[seatOf(def.dept, def.id)] ?? 'a consulting firm';
 }
 
+/** One firm, as a key: its region and the department it works for. */
+export function firmKey(company: Company, a: { defId: InitiativeEffect; countryId?: string }): string {
+    const def = INITIATIVE_BY_ID[a.defId];
+    const names = FIRMS as Record<string, Record<string, string>>;
+    const region = a.countryId && names[a.countryId] ? a.countryId : company.homeId;
+    return `${region}:${seatOf(def.dept, def.id)}`;
+}
+
+/**
+ * Why the firm for this action cannot take it right now, or null if it is free. A firm works on one
+ * action at a time, and is unavailable for a while after a job finishes.
+ */
+export function firmBusy(company: Company, a: ActiveInitiative): string | null {
+    const key = firmKey(company, a);
+    const other = company.active.find((x) => x.firm && x.uid !== a.uid && firmKey(company, x) === key);
+    if (other) return `${firmName(company, a)} is busy on ${INITIATIVE_BY_ID[other.defId].name}`;
+    const rest = company.firmRest?.[key] ?? 0;
+    if (rest > 0) return `${firmName(company, a)} is between jobs: back in ${rest} mo`;
+    return null;
+}
+
+/**
+ * Monthly, for the player: firms between jobs come closer to being free, pitches run down, and now
+ * and then a free firm pitches a discount on one action it could speed up.
+ */
+function updateFirms(state: GameState, company: Company, events: GameEvent[]): void {
+    for (const key of Object.keys(company.firmRest ?? {})) {
+        company.firmRest![key] -= 1;
+        if (company.firmRest![key] <= 0) delete company.firmRest![key];
+    }
+    for (const a of company.active) {
+        if (!a.pitch) continue;
+        a.pitch.left -= 1;
+        if (a.pitch.left <= 0 || a.firm) delete a.pitch;
+    }
+    const open = company.active.filter((a) => !a.pitch && !firmBusy(company, a) && firmOffer(company, a));
+    if (!open.length || nextRandom(state) >= RULES.firm.pitchChance) return;
+    const a = open[Math.floor(nextRandom(state) * open.length)];
+    a.pitch = { discount: RULES.firm.pitchDiscount, left: RULES.firm.pitchMonths };
+    const where = a.countryId ? ` in ${COUNTRY_BY_ID[a.countryId].name}` : '';
+    events.push({
+        month: state.month,
+        kind: 'info',
+        title: `${firmName(company, a)} has time to spare`,
+        text: `They are offering ${Math.round(RULES.firm.pitchDiscount * 100)}% off their fee to speed up ${INITIATIVE_BY_ID[a.defId].name}${where}, for the next ${RULES.firm.pitchMonths} months.`,
+        countryId: a.countryId
+    });
+}
+
 /** Bring a consulting firm in on one running action: a one-off fee, and the time left is cut. */
 export function hireFirm(company: Company, uid: number): string | null {
     const a = company.active.find((x) => x.uid === uid);
@@ -454,6 +520,7 @@ export function hireFirm(company: Company, uid: number): string | null {
     spendFrom(company, seatOf(def.dept, def.id), offer.fee);
     a.work = offer.work;
     a.firm = true;
+    delete a.pitch;
     return null;
 }
 
@@ -471,9 +538,14 @@ export function progressInitiatives(state: GameState, events: GameEvent[]): void
         const crews = company.active.map((a) => crewFor(company, a));
         company.active.forEach((a, i) => (a.work -= crews[i]));
         for (const a of company.active) {
-            if (a.work <= 1e-6) complete(state, company, a, events);
-            else remaining.push(a);
+            if (a.work <= 1e-6) {
+                // The firm that worked on it takes a break before its next job.
+                if (a.firm && company.isPlayer)
+                    (company.firmRest ??= {})[firmKey(company, a)] = RULES.firm.restMonths + 1;
+                complete(state, company, a, events);
+            } else remaining.push(a);
         }
         company.active = remaining;
+        if (company.isPlayer) updateFirms(state, company, events);
     }
 }

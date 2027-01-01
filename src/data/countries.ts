@@ -55,4 +55,3 @@ export const COUNTRIES: CountryDef[] = [
 export const COUNTRY_BY_ID: Record<string, CountryDef> = Object.fromEntries(COUNTRIES.map((c) => [c.id, c]));
 
 /** Markets that need regulatory licences (Compliance level 2) before a company can enter. */
-export const REGULATED_IDS = new Set(['as', 'af']);

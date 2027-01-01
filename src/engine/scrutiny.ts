@@ -6,7 +6,7 @@ import { nextRandom } from './random';
 import { globalShare } from './scoring';
 import { lvl, lvlAvg, lvlIn, scrutinyBand } from './tracks';
 import { COUNTRY_BY_ID } from '../data/countries';
-import type { Company, CourtCase, GameEvent, GameState, ScrutinyKind, TrackId } from './types';
+import type { Company, CourtCase, GameEvent, GameState, NewsCat, ScrutinyKind, TrackId } from './types';
 
 const S = RULES.scrutiny;
 
@@ -120,6 +120,22 @@ export function fightOdds(company: Company, kind: ScrutinyKind, regionId?: strin
     return Math.min(0.9, S.fightWin + S.fightWinPerLevel * level + boost(company, 'litigator'));
 }
 
+/** Where a case is reported: a major one is a legal memo, an ordinary one is news from outside. */
+const caseDesk = (major?: boolean): NewsCat => (major ? 'legal' : 'external');
+
+/** The region a lawsuit is filed in: one the company sells in, picked in proportion to its sales there. */
+function filedIn(state: GameState, company: Company): string {
+    const markets = presentMarkets(company);
+    const total = markets.reduce((sum, id) => sum + company.markets[id].revenue, 0);
+    // Spread by the case's number, not a roll of the dice: where it lands changes nothing else in the game.
+    let roll = (((state.nextUid * 2654435761) >>> 0) / 2 ** 32) * total;
+    for (const id of markets) {
+        roll -= company.markets[id].revenue;
+        if (roll < 0) return id;
+    }
+    return markets[0] ?? company.homeId;
+}
+
 /**
  * How closely one region's regulators are watching (0-100): your share of that region's sales, held
  * down by the Compliance you have built there. Cases become possible from the watch line.
@@ -198,6 +214,7 @@ export function updateCases(state: GameState, company: Company, events: GameEven
         events.push({
             month: state.month,
             kind: 'bad',
+            cat: caseDesk(c.major),
             title: `${c.title}: settled`,
             text: `Nobody answered the case, so your lawyers settled it. ${text}`,
             countryId: c.countryId
@@ -210,7 +227,14 @@ export function updateCases(state: GameState, company: Company, events: GameEven
         company.cases.splice(company.cases.indexOf(due), 1);
         const { won, text } = ruleOnCase(state, company, due);
         const title = `${due.title}: ${won ? 'you won' : 'you lost'}`;
-        events.push({ month: state.month, kind: won ? 'good' : 'bad', title, text, countryId: due.countryId });
+        events.push({
+            month: state.month,
+            kind: won ? 'good' : 'bad',
+            cat: caseDesk(due.major || !due.quiet),
+            title,
+            text,
+            countryId: due.countryId
+        });
         if (due.quiet) continue;
         state.pending = {
             id: 'verdict',
@@ -231,8 +255,16 @@ export function answerClaim(state: GameState, company: Company, uid: number, set
     if (!c) return 'That case is no longer open';
     claims.splice(claims.indexOf(c), 1);
     const text = resolveCase(company, c.kind, c.amount, settle, c.title, c.countryId);
-    if (!settle) company.cases[company.cases.length - 1].quiet = true;
-    state.log.push({ month: state.month, kind: 'info', title: c.title, text, countryId: c.countryId });
+    if (!settle)
+        Object.assign(company.cases[company.cases.length - 1], { quiet: true, ...(c.major ? { major: true } : {}) });
+    state.log.push({
+        month: state.month,
+        kind: 'info',
+        cat: caseDesk(c.major),
+        title: c.title,
+        text,
+        countryId: c.countryId
+    });
     return null;
 }
 
@@ -311,56 +343,41 @@ export function updateScrutiny(state: GameState, company: Company, events: GameE
             const same = (c: { kind: ScrutinyKind; countryId?: string }) =>
                 c.kind === kind.id && c.countryId === regionId;
             if (company.cases.some(same) || claims.some(same)) continue;
-            // Only a case that would take a real bite out of the cash stops the game; the rest go to the docket.
+            // Every case goes to the docket and the News. One that would take a real bite out of the cash is marked major.
             const major = company.cash <= 0 || amount >= company.cash * S.majorCaseCash;
-            if (major && state.pending) continue;
             const pool = CASES[kind.id];
             const c = pool[Math.floor(nextRandom(state) * pool.length) % pool.length];
             const bill = lossBill(amount);
             const odds = Math.round(fightOdds(company, kind.id, regionId) * 100);
             const cost = (n: number) => `$${(n / 1e6).toFixed(2)}M`;
-            const region = regionId ? COUNTRY_BY_ID[regionId].name : '';
             if (regionId) company.lastLocalCase[regionId] = state.month;
-            if (!major) {
-                const title = regionId ? `${c.title} in ${region}` : c.title;
+            // A lawsuit is against the whole company, but it is filed somewhere: more often where more is sold.
+            const venue = regionId ?? (kind.id === 'lawsuits' ? filedIn(state, company) : undefined);
+            {
+                const title = venue ? `${c.title} in ${COUNTRY_BY_ID[venue].name}` : c.title;
                 claims.push({
                     uid: state.nextUid++,
                     kind: kind.id,
                     countryId: regionId,
+                    ...(venue && !regionId ? { venue } : {}),
                     title,
                     text: c.text,
                     amount,
                     fight: c.fight,
                     settle: c.settle,
                     left: S.answerMonths,
-                    total: S.answerMonths
+                    total: S.answerMonths,
+                    ...(major ? { major: true } : {})
                 });
                 events.push({
                     month: state.month,
                     kind: 'bad',
-                    title: `New case: ${title}`,
-                    text: `${c.text} It is on the Legal docket: settle for ${cost(amount)} or contest it (${odds}% chance). Left unanswered for ${S.answerMonths} months, it is settled.`,
+                    cat: caseDesk(major),
+                    title: `${major ? 'Major case' : 'New case'}: ${title}`,
+                    text: `${c.text} Answer it from ${major ? 'the Memos' : 'the News'} or the Legal docket: settle for ${cost(amount)}, or contest it (${odds}% chance, ${cost(bill)} if you lose). Left unanswered for ${S.answerMonths} months, it is settled.`,
                     countryId: regionId
                 });
-                continue;
             }
-            state.pending = {
-                id: 'scrutiny',
-                source: kind.id,
-                countryId: regionId,
-                title: regionId ? `${c.title} in ${region}` : c.title,
-                text: regionId
-                    ? `${c.text} Regulators in ${region} are watching you at ${now} of 100: you hold ${Math.round(company.markets[regionId].share * 100)}% of sales there with Compliance level ${lvlIn(company, 'compliance', regionId)}.`
-                    : `${c.text} ${kind.name} scrutiny is at ${Math.round(now)}.`,
-                amount,
-                options: [
-                    {
-                        label: `${c.fight} (${odds}% chance)`,
-                        desc: `The ruling comes in ${S.caseMonths} months. Win: pay nothing and scrutiny −${S.fightSwing}. Lose: pay ${cost(bill)} and scrutiny +${S.fightSwing}. Each ${kind.track} level you hold ${regionId ? `in ${region} ` : ''}by then improves the odds.`
-                    },
-                    { label: `${c.settle} (${cost(amount)})`, desc: 'Pay now and move on.' }
-                ]
-            };
         }
     }
 }

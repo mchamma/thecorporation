@@ -211,6 +211,7 @@ export function hireOfficer(state: GameState, company: Company, dept: Seat, inde
     state.log.push({
         month: state.month,
         kind: 'good',
+        cat: 'gossip',
         title: `${c.name} joins as ${ROLES[dept].title}`,
         text: `${TRAITS[c.trait].name}: ${TRAITS[c.trait].effect(c.strength).toLowerCase()}.`
     });

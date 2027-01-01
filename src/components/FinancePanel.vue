@@ -107,7 +107,11 @@ interface Row {
     dir: number;
     neg: boolean;
 }
-function rows(r: PeriodReport): Row[] {
+function rows(r: PeriodReport, months: number): Row[] {
+    const shares = game.state!.stock.shares;
+    // Earnings per share for the period, and the price against a full year of them.
+    const eps = (s: PeriodSummary) => s.profit / shares;
+    const pe = (s: PeriodSummary) => (s.profit > 0 ? s.priceEnd / ((eps(s) * 12) / months) : 0);
     const c = r.current;
     const b = r.previous;
     const make = (name: string, pick: (s: PeriodSummary) => number, show: (v: number) => string): Row => ({
@@ -124,6 +128,8 @@ function rows(r: PeriodReport): Row[] {
         make('Gross margin', (s) => s.grossMargin, money),
         make('Gross margin %', margin, (v) => pct(v)),
         make('Operating profit', (s) => s.profit, money),
+        make('Earnings per share (EPS)', eps, (v) => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2)),
+        make('P/E ratio at close', pe, (v) => (v > 0 ? v.toFixed(1) + '×' : '—')),
         make('Phones sold', (s) => s.units, num),
         make('Change in cash', (s) => s.cashChange, money),
         make(
@@ -141,10 +147,12 @@ function rows(r: PeriodReport): Row[] {
 const periods = computed(() => {
     const s = game.state!;
     const who = s.companies.findIndex((c) => c.isPlayer);
+    // What this game began with, for the change in cash over its very first period.
+    const startCash = RULES.playerCash[s.difficulty ?? 'normal'] ?? RULES.startCash;
     return [
-        { heading: 'Last quarter', report: periodReport(s.history, 3, who) },
-        { heading: 'Last fiscal year', report: periodReport(s.history, 12, who) }
-    ].map((x) => ({ ...x, rows: rows(x.report) }));
+        { heading: 'Last quarter', months: 3, report: periodReport(s.history, 3, who, startCash) },
+        { heading: 'Last fiscal year', months: 12, report: periodReport(s.history, 12, who, startCash) }
+    ].map((x) => ({ ...x, rows: rows(x.report, x.months) }));
 });
 
 const scrutiny = computed(() =>
@@ -444,9 +452,10 @@ const cashLines = computed(() => [
                 </div>
             </div>
             <p class="muted small">
-                The fiscal year is the calendar year. Arrows compare with the period before. Profit is not cash:
-                customers pay over time ({{ money(p.receivables) }} still owed to you) and stock is paid for when it is
-                built.
+                The fiscal year is the calendar year. Arrows compare with the period before. EPS is operating profit for
+                the period divided by the shares in issue today; P/E is the closing share price against a full year of
+                those earnings. Profit is not cash: customers pay over time ({{ money(p.receivables) }} still owed to
+                you) and stock is paid for when it is built.
             </p>
 
             <h3>Share price</h3>

@@ -3,7 +3,7 @@ import { INITIATIVE_BY_ID, TRACKS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { budgetLeft, spendFrom } from './budget';
 import { allFactoryWorkers, allShiftWages } from './factory';
-import { noteLayoff, officerSalary, seatOf, vacancyBlocker } from './officers';
+import { noteLayoff, officerOf, officerSalary, ROLES, seatOf, vacancyBlocker } from './officers';
 import { costIndex, isRegionalTrack } from './tracks';
 import type {
     ActiveInitiative,
@@ -27,8 +27,20 @@ export const REGIONAL_DEPTS: Dept[] = ['growth', 'operations', 'governance'];
 export function teamKey(dept: Dept, regionId: string = HQ): string {
     return `${dept}@${regionId}`;
 }
+/** Finance has a team of its own at home, apart from Legal's, though both sit under Governance. */
+const FINANCE = 'finance';
+export function financeTeam(company: Company): string {
+    return `${FINANCE}@${company.homeId}`;
+}
+export function isFinanceTeam(key: string): boolean {
+    return key.startsWith(`${FINANCE}@`);
+}
 export function teamDept(key: string): Dept {
-    return key.split('@')[0] as Dept;
+    return isFinanceTeam(key) ? 'governance' : (key.split('@')[0] as Dept);
+}
+/** The chief a team reports to, whose fund pays for it. */
+export function teamSeat(key: string): Seat {
+    return isFinanceTeam(key) ? 'governance' : seatOf(teamDept(key));
 }
 export function teamRegion(key: string): string {
     return key.split('@')[1];
@@ -41,6 +53,8 @@ export function teamRegion(key: string): string {
 export function teamFor(company: Company, defId: InitiativeEffect, regionId?: string): string {
     const def = INITIATIVE_BY_ID[defId];
     if (def.id === 'entry') return teamKey(def.dept, company.homeId);
+    // The player's Finance team builds and keeps what the CFO runs: Audit.
+    if (company.isPlayer && seatOf(def.dept, def.id) === 'governance') return financeTeam(company);
     if (isRegionalTrack(def) && regionId) return teamKey(def.dept, regionId);
     // Company-wide work: Product has its own team; Legal and Audit are run by Governance at home.
     return teamKey(def.dept, def.dept === 'product' ? HQ : company.homeId);
@@ -56,7 +70,23 @@ export function teamKeys(company: Company): string[] {
     for (const c of COUNTRIES) {
         if (company.markets[c.id].present) for (const d of REGIONAL_DEPTS) keys.push(teamKey(d, c.id));
     }
+    if (company.isPlayer) keys.push(financeTeam(company));
     return keys;
+}
+
+/**
+ * A game saved before Finance had its own team: the people who were keeping Audit running move over
+ * from the home Legal team, with its skill, so nothing is lost and nobody new is paid.
+ */
+export function openFinanceTeam(company: Company): void {
+    const key = financeTeam(company);
+    if (!company.isPlayer || company.staff[key] !== undefined) return;
+    const legal = teamKey('governance', company.homeId);
+    company.staff[key] = 0;
+    const moved = Math.min(teamSize(company, legal), supportNeed(company, key));
+    company.staff[key] = moved;
+    company.staff[legal] = teamSize(company, legal) - moved;
+    if (company.skill[legal] !== undefined) company.skill[key] = company.skill[legal];
 }
 
 /** Day one, and every time a region is entered: each team there starts at the size level 1 needs. */
@@ -110,6 +140,9 @@ export function teamLevels(
     const out = [];
     for (const t of TRACKS) {
         if (t.dept !== dept || !t.levels || t.id === 'nextgen') continue;
+        // Under Governance, the Finance team holds the CFO's tracks and the Legal team the rest.
+        if (company.isPlayer && dept === 'governance' && (seatOf(t.dept, t.id) === 'governance') !== isFinanceTeam(key))
+            continue;
         const regional = company.isPlayer && isRegionalTrack(t);
         // A company-wide track is looked after by one team: Product's own, or the home region's.
         if (!regional && company.isPlayer && region !== (dept === 'product' ? HQ : company.homeId)) continue;
@@ -169,8 +202,7 @@ export function consultantCost(company: Company, key: string): number {
 export function consultantBill(company: Company, fund?: Seat): number {
     if (!company.isPlayer) return 0;
     let total = 0;
-    for (const key of teamKeys(company))
-        if (!fund || seatOf(teamDept(key)) === fund) total += consultantCost(company, key);
+    for (const key of teamKeys(company)) if (!fund || teamSeat(key) === fund) total += consultantCost(company, key);
     return total;
 }
 
@@ -193,30 +225,61 @@ export function updateSupport(state: GameState, company: Company, events: GameEv
         if (months > 1) continue;
         const region = teamRegion(key);
         const regionName = COUNTRIES.find((c) => c.id === region)?.name;
-        const team = `${regionName ?? 'Company-wide'} ${DEPT_NAMES[teamDept(key)]}`;
+        const team = `${regionName ?? 'Company-wide'} ${isFinanceTeam(key) ? 'Finance' : DEPT_NAMES[teamDept(key)]}`;
         const need = supportNeed(company, key);
         const have = teamSize(company, key);
+        // An internal memo from whoever runs the department, with a way straight to the team.
+        const seat = teamSeat(key);
+        const chief = officerOf(company, seat);
         events.push({
             month: state.month,
-            kind: 'bad',
+            kind: 'info',
+            cat: 'memo',
             title: `Consultants brought in: ${team}`,
-            text: `The team needs ${need} people to keep its ${levelCount(company, key)} levels running and has ${have}. ${hired} ${hired === 1 ? 'consultant covers' : 'consultants cover'} the gap at ${P.consultantMultiple} times a salary, $${consultantCost(company, key).toLocaleString('en-US')} a month from the department's fund, until you hire. The number needed rises with sales${regionName ? ' in the region' : ''}.`,
-            countryId: regionName ? region : undefined
+            text: `The team needs ${need} people to keep its ${levelCount(company, key)} levels running and has ${have}. ${hired} ${hired === 1 ? 'consultant covers' : 'consultants cover'} the gap at ${P.consultantMultiple} times a salary, $${consultantCost(company, key).toLocaleString('en-US')} a month from the department's fund, until you hire. The number needed rises with sales${regionName ? ' in the region' : ''}. I recommend hiring ${hired === 1 ? 'the one person' : `the ${hired} people`} we are short of.`,
+            countryId: regionName ? region : undefined,
+            from: chief ? `${chief.name}, ${ROLES[seat].name}` : 'Human resources',
+            go: {
+                panel: isFinanceTeam(key) ? 'finance' : teamDept(key),
+                region: regionName ? region : company.homeId,
+                tile: 'team',
+                label: 'Open the team'
+            }
         });
     }
 }
 
-/** The projects a team is working on right now. Construction is not the team's work. */
+/** The player's market entry has its people lent to it for the whole job, so it always has its full crew. */
+const lent = (company: Company, a: { defId: string }) => company.isPlayer && a.defId === 'entry';
+
+/** The projects a team is working on right now. Construction is not the team's work, and a market entry has its own people on loan. */
 export function teamProjects(company: Company, key: string): ActiveInitiative[] {
-    return company.active.filter((a) => !CAPEX.has(a.defId) && teamFor(company, a.defId, a.countryId) === key);
+    return company.active.filter(
+        (a) => !CAPEX.has(a.defId) && !lent(company, a) && teamFor(company, a.defId, a.countryId) === key
+    );
+}
+
+/** People one home team lends to each market entry while it runs: Marketing, Operations and Legal. */
+export function entryDraw(company: Company, key: string): number {
+    if (!company.isPlayer || teamRegion(key) !== company.homeId || isFinanceTeam(key)) return 0;
+    // Marketing lends the crew that sets up the sales offices; the others lend a fixed few.
+    if (teamDept(key) === 'growth') return INITIATIVE_BY_ID.entry.people;
+    return S.entryDraw[teamDept(key)] ?? 0;
+}
+
+/** People a team has out on loan right now, to the markets being opened. They come back when each one opens. */
+export function onLoan(company: Company, key: string): number {
+    const each = entryDraw(company, key);
+    return each ? each * company.active.filter((a) => a.defId === 'entry').length : 0;
 }
 
 /**
- * People who can build: the ones not needed to keep what the team has built running. Upkeep comes
- * first, so a team that is all upkeep builds nothing until it hires.
+ * People who can build: the ones not needed to keep what the team has built running, and not lent
+ * to a market that is opening. Upkeep comes first, so a team that is all upkeep builds nothing until
+ * it hires.
  */
 export function freePeople(company: Company, key: string): number {
-    return Math.max(0, teamSize(company, key) - supportNeed(company, key));
+    return Math.max(0, teamSize(company, key) - supportNeed(company, key) - onLoan(company, key));
 }
 
 /**
@@ -232,13 +295,15 @@ export function crewOn(company: Company, key: string, people: number, sharing?: 
 
 /** Months until a running project finishes at the team's current size. */
 export function projectEta(company: Company, a: ActiveInitiative): number {
-    const crew = CAPEX.has(a.defId) ? a.people : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
+    const crew = crewFor(company, a);
     return crew > 0 ? Math.max(1, Math.ceil(a.work / crew - 1e-9)) : Infinity;
 }
 
 /** People a project gets this month. */
 export function crewFor(company: Company, a: ActiveInitiative): number {
-    return CAPEX.has(a.defId) ? a.people : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
+    return CAPEX.has(a.defId) || lent(company, a)
+        ? a.people
+        : crewOn(company, teamFor(company, a.defId, a.countryId), a.people);
 }
 
 /** The levels a team holds among its tracks. */
@@ -290,13 +355,13 @@ export function trainCost(company: Company, key: string): number {
 
 export function trainBlocker(company: Company, key: string): string | null {
     if (!teamExists(company, key)) return 'No such team';
-    const vacant = vacancyBlocker(company, seatOf(teamDept(key)));
+    const vacant = vacancyBlocker(company, teamSeat(key));
     if (vacant) return vacant;
     if (skillOf(company, key) >= TOP_SKILL) return `Already ${skillName(TOP_SKILL)}`;
     if (trainingLeft(company, key) > 0) return 'Training already under way';
     if (teamSize(company, key) <= 0) return 'Nobody to train';
     const cost = trainCost(company, key);
-    if (cost > budgetLeft(company, seatOf(teamDept(key)))) return `Over budget: training costs $${cost / 1000}k`;
+    if (cost > budgetLeft(company, teamSeat(key))) return `Over budget: training costs $${cost / 1000}k`;
     if (company.cash < cost) return 'Not enough cash';
     return null;
 }
@@ -308,7 +373,7 @@ export function train(company: Company, key: string): string | null {
     const cost = trainCost(company, key);
     company.cash -= cost;
     company.monthSpend += cost;
-    spendFrom(company, seatOf(teamDept(key)), cost);
+    spendFrom(company, teamSeat(key), cost);
     company.training[key] = Math.max(1, SKILLS[skillOf(company, key) + 1].trainingMonths);
     return null;
 }
@@ -327,7 +392,7 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
                 month: state.month,
                 kind: 'good',
                 title: `Training complete: ${skillName(company.skill[key])}`,
-                text: `The ${where} ${teamDept(key)} team is now ${skillName(company.skill[key])}, at $${salaryOf(company, key).toLocaleString('en-US')} a month per person.`,
+                text: `The ${where} ${isFinanceTeam(key) ? 'Finance' : teamDept(key)} team is now ${skillName(company.skill[key])}, at $${salaryOf(company, key).toLocaleString('en-US')} a month per person.`,
                 countryId: region === HQ ? undefined : region
             });
         }
@@ -337,13 +402,13 @@ export function progressTraining(state: GameState, events: GameEvent[]): void {
 /** Monthly salaries paid from one fund: its teams and its chief officer. The Finance fund pays only the CFO. */
 export function payroll(company: Company, dept: Seat): number {
     let total = officerSalary(company, dept);
-    for (const key in company.staff) if (seatOf(teamDept(key)) === dept) total += teamPayroll(company, key);
+    for (const key in company.staff) if (teamSeat(key) === dept) total += teamPayroll(company, key);
     // Shift workers in the factories are paid from the Operations fund.
     return dept === 'operations' ? total + allShiftWages(company) : total;
 }
 export function staffIn(company: Company, dept: Seat): number {
     let people = 0;
-    for (const key in company.staff) if (seatOf(teamDept(key)) === dept) people += company.staff[key];
+    for (const key in company.staff) if (teamSeat(key) === dept) people += company.staff[key];
     return dept === 'operations' ? people + allFactoryWorkers(company) : people;
 }
 export function headcount(company: Company): number {
@@ -380,11 +445,11 @@ const validPeople = (people: number) => Number.isInteger(people) && people >= 1 
 export function hireBlocker(company: Company, key: string, steps = 1, people = steps * S.step): string | null {
     if (!teamExists(company, key)) return 'No such team';
     if (!validSteps(steps) || !validPeople(people)) return 'Invalid number of people';
-    const vacant = vacancyBlocker(company, seatOf(teamDept(key)));
+    const vacant = vacancyBlocker(company, teamSeat(key));
     if (vacant) return vacant;
     const cost = hireCost(company, key, steps, people);
     if (teamSize(company, key) + people > S.maxTeam) return `A team tops out at ${S.maxTeam} people`;
-    if (cost > budgetLeft(company, seatOf(teamDept(key))))
+    if (cost > budgetLeft(company, teamSeat(key)))
         return `Over budget: recruiting costs $${Math.round(cost / 1000).toLocaleString('en-US')}k`;
     if (company.cash < cost) return 'Not enough cash';
     return null;
@@ -397,7 +462,7 @@ export function hire(company: Company, key: string, steps = 1, people = steps * 
     const cost = hireCost(company, key, steps, people);
     company.cash -= cost;
     company.monthSpend += cost;
-    spendFrom(company, seatOf(teamDept(key)), cost);
+    spendFrom(company, teamSeat(key), cost);
     company.staff[key] = teamSize(company, key) + people;
     return null;
 }
@@ -426,7 +491,7 @@ export function layOff(
     company.cash -= cost;
     company.monthSpend += cost;
     company.staff[key] = teamSize(company, key) - people;
-    noteLayoff(company, seatOf(teamDept(key)));
+    noteLayoff(company, teamSeat(key));
     if (company.isPlayer) state.board.sentiment = Math.max(0, state.board.sentiment - S.layoffBoard);
     return null;
 }

@@ -4,7 +4,7 @@ How The Corporation works: what you are trying to do, how the money and the fact
 
 ## The goal
 
-You are the CEO of a brand-new smartphone company with one home market. You start with **$4M, a finished phone, and nothing else**: nobody has heard of you and you have sold nothing. The game runs in monthly turns with **no time limit**. The goal is to take the company public and then hold its share price at **$100 or more for 3 months in a row**. That is the first milestone, not the end: the game marks it and carries on toward $250, $500, $1,000, $2,500, $5,000 and $10,000, doubling after that. The top bar and the dashboard always show the next one.
+You are the CEO of a brand-new smartphone company with one home market. You start with **$5M, a finished phone, and nothing else** ($4M on hard, the same as each rival): nobody has heard of you and you have sold nothing. The game runs in monthly turns with **no time limit**. The goal is to take the company public and then hold its share price at **$100 or more for 3 months in a row**. That is the first milestone, not the end: the game marks it and carries on toward $250, $500, $1,000, $2,500, $5,000 and $10,000, doubling after that. The top bar and the dashboard always show the next one.
 
 You lose in one of four ways:
 
@@ -36,17 +36,17 @@ Two rival companies (Orbix Kinetic and Zentara Labs) buy the same upgrades and e
 
 ## The world: five regions
 
-| Region        | Demand at start (phones/month) | Buyers' price level | Type            | Regulated | Next door to                |
-| ------------- | ------------------------------ | ------------------- | --------------- | --------- | --------------------------- |
-| North America | 85,000                         | 1.20                | Wealthy, large  | No        | South America, Europe       |
-| Europe        | 95,000                         | 1.10                | Wealthy, large  | No        | North America, Africa, Asia |
-| Asia          | 150,000                        | 0.95                | Emerging, large | Yes       | Europe, Africa              |
-| South America | 35,000                         | 0.80                | Emerging, small | No        | North America               |
-| Africa        | 25,000                         | 0.70                | Emerging, small | Yes       | Europe, Asia                |
+| Region        | Demand at start (phones/month) | Buyers' price level | Type            | Next door to                |
+| ------------- | ------------------------------ | ------------------- | --------------- | --------------------------- |
+| North America | 85,000                         | 1.20                | Wealthy, large  | South America, Europe       |
+| Europe        | 95,000                         | 1.10                | Wealthy, large  | North America, Africa, Asia |
+| Asia          | 150,000                        | 0.95                | Emerging, large | Europe, Africa              |
+| South America | 35,000                         | 0.80                | Emerging, small | North America               |
+| Africa        | 25,000                         | 0.70                | Emerging, small | Europe, Asia                |
 
 - **Price level** multiplies the $400 reference price: buyers in North America expect to pay about $480, in Africa about $280. Your unit cost is the same everywhere, so emerging markets have thinner margins.
 - **Type** decides which upgrades work best there (see the trees below).
-- **Regulated** regions cannot be entered until you hold Compliance level 2 **in your home region**. Every other region needs Compliance level 1 at home. Compliance in the regions you enter later never affects where you can go next.
+- **Distance from home** decides the paperwork: a region next door to your home region needs Compliance level 1 **in your home region**, and one further away needs level 2. Compliance in the regions you enter later never affects where you can go next.
 - **Next door**: entering a region next to one you already sell in costs 25% less and starts with some awareness already built.
 - Asia on the map also covers Russia, the Middle East and Oceania.
 - You can start in North America or Europe.
@@ -128,7 +128,7 @@ Gross margin is revenue minus the cost of the phones sold. It is the number depa
 ### Debt
 
 - You can borrow in $1M steps from the Treasury section of the Governance menu.
-- **Borrow and buy.** When a purchase is allowed (a factory or line always is; anything else must fit its department's fund) but you are short of cash, the Buy button is joined by "Borrow $X and buy": it shows the amount (rounded up to $100k), the rate and the interest it adds each month, then borrows and buys in one tap. It does not appear if the loan would pass your credit limit.
+- **Meet with Finance.** A department that is short of money does not go to the bank itself. Whenever money is what stops a purchase (a project, hiring, training, a shift, a consulting firm's fee, an officer's signing fee), the screen offers **Meet with Finance**. It opens Finance on **Budgets** when the department's fund is short, or on **Financing** (credit line, term loans, selling shares) when the company is short of cash, with the request shown across the top and a **Back** button that returns you to where you were. With no CFO the button reads "Hire a CFO".
 - **Interest is 15% a year for a new company.** It falls by 1 point for each Compliance level and 1.5 points for each Audit level (Compliance is the average across your regions, rounded down; Audit is company-wide), and by 1 point for each full year in business up to 4 years, to a floor of 5%. Auditors' scrutiny at Penalty or worse adds 3 points. Treasury shows how your rate is made up.
 - The credit limit is the larger of $3M or five months of revenue.
 - If cash goes negative at month end, the bank lends the shortfall automatically, as long as you are under the limit. If you are at the limit, you are bankrupt.
@@ -139,7 +139,7 @@ You do not spend from one pot. On day one you give each of the five funds (Marke
 
 - Defaults: Marketing 30%, Engineering 10%, Operations 12%, Governance 5%.
 - Each department is capped at 50%, and the four cannot total more than 100%.
-- Nothing has been sold on day one, so you fund the departments out of the **$4M itself**, in dollars (defaults: Marketing $1.2M, Engineering $500k, Operations $600k, Governance $300k). The funds cannot add up to more than your cash; what you do not hand out is the reserve that pays for production and running costs.
+- Nothing has been sold on day one, so you fund the departments out of the **starting cash itself**, in dollars (defaults: Marketing $1.2M, Engineering $500k, Operations $600k, Governance $300k). The funds cannot add up to more than your cash; what you do not hand out is the reserve that pays for production and running costs.
 - Until sales arrive the monthly share is small. From **Budget** you can raise any fund by $100k at a time whenever you have that much cash in the bank, or lower it again. The budget is your own rule, so you may override it; a purchase still needs the cash. This is also how borrowed money reaches a department.
 - Budget shows each department's **run rate** (salaries, wages and advertising upkeep) and how many months its fund covers at that rate. Every hire and every advertising level adds to it.
 - Unspent money carries over. Shares can be changed at any time for free; the change applies from the next month.
@@ -148,7 +148,7 @@ You do not spend from one pot. On day one you give each of the five funds (Marke
 
 Funds pay for payroll, recruiting, training, track levels, market entry and advertising upkeep. They do not pay for production, running costs, interest, fines or event costs.
 
-**Factories and production lines are capital expenditure**: they are paid for from cash, or from a loan, and never count against the Operations fund. Tapping Build factory or Add line opens a **how to pay** step that shows your cash and your credit line. With enough cash you choose between "Pay from cash" (it shows what is left in the bank) and financing the whole price with a loan. If you are short, it asks whether to finance the rest, showing how much comes from cash, how much is borrowed, the rate and the interest it adds each month. Nothing is built until you choose; Cancel backs out.
+**Factories and production lines are capital expenditure**: they are paid for from cash in the bank and never count against the Operations fund. When cash is short, **Meet with Finance** takes you to Financing to raise it first.
 
 ## Headcount
 
@@ -203,9 +203,9 @@ Both grow with **sales**. A team's size factor is last month's revenue in its re
 
 **Seeing it coming.** Every department screen has a **Team capacity** bar at the bottom: people on the team against the number its built levels need. A level counts from the moment you buy it, not from when it is finished, so the bar shows straight away if a purchase takes the team over ("4 of 6 once built"), and each level's Buy panel says what the team will need after it. It turns orange with no one to spare and red when short, and then shows what the consultants covering the gap cost a month. Tapping the bar opens Headcount. The clock also stops, with a message, the first month a team falls short, a scrutiny meter crosses into action or crisis, an officer is about to resign or the board turns furious.
 
-**Consultants.** Nothing a team has built is lost when the team is too small for it. Instead consultants are brought in automatically to cover the gap, at 3 times the salary of the people they stand in for, charged every month to the department's fund. They keep what is built running and do no project work. The news, the warnings list and the department screen show how many there are and what they cost, with a one-tap "Hire N to keep it" that sends them home. Sales growth raises the number a team needs, so consultants can appear without anyone being laid off, and an overdrawn fund still blocks new purchases. Factories and lines are not part of this.
+**Consultants.** Nothing a team has built is lost when the team is too small for it. Instead consultants are brought in automatically to cover the gap, at 3 times the salary of the people they stand in for, charged every month to the department's fund. They keep what is built running and do no project work. An internal memo from the department's chief reports it in the News with a button that opens the team (it does not stop the clock), and the department screen shows how many there are and what they cost, with a one-tap "Hire N to keep it" that sends them home. Sales growth raises the number a team needs, so consultants can appear without anyone being laid off, and an overdrawn fund still blocks new purchases. Factories and lines are not part of this.
 
-**Consulting firms.** Separate from that, any action that is under way can be handed to a consulting firm, once: the time left is halved (never below one month) for a one-off fee from the department's fund. The fee is 80% of the action's price for the part of the whole job the firm takes over: halving an action that has just started costs 40% of its price, and one that is nearly finished costs much less. Each region has its own firm for each department (Marketing in Europe is Atelier Vasseur, Legal in Africa is Okonkwo & Mensah Attorneys, and so on); a company-wide action goes to the firm in your home region. Use **Bring in …** on the running action's tile, or on the market entry row in the region panel. Factories and lines cannot be rushed, and the team must have people on the action. A new phone generation finished by a firm launches less well tested: a recall is 2 times likelier for its first 6 months.
+**Consulting firms.** Separate from that, any action that is under way can be handed to a consulting firm, once: the time left is halved (never below one month) for a one-off fee from the department's fund. The fee is 80% of the action's price for the part of the whole job the firm takes over: halving an action that has just started costs 40% of its price, and one that is nearly finished costs much less. Each region has its own firm for each department (Marketing in Europe is Atelier Vasseur, Legal in Africa is Okonkwo & Mensah Attorneys, and so on); a company-wide action goes to the firm in your home region. Use **Bring in …** on the running action's tile, or on the market entry row in the region panel. Factories and lines cannot be rushed, and the team must have people on the action. A firm is a limited resource: it works on one action at a time, and after a job it helped with finishes it is unavailable for 6 months. Now and then a firm with time to spare pitches for a running action at 30% off for 3 months; the offer shows as a 🏷 tag on the project and in the news. A new phone generation finished by a firm launches less well tested: a recall is 2 times likelier for its first 6 months.
 
 - A region with **no Marketing people at all** sells only through your web store: reach stays at 5%.
 - Nothing stops you laying a team off below what its levels need; consultants then cover the gap at 3 times the price.
@@ -283,9 +283,9 @@ Each department has **tracks** with three levels. Levels are bought in order, ar
 | Ecosystem (SDK, developer program, app store)      | $500k        | Your offer pulls 6% harder in regions you have sold in for a year or more                                                                                                                                                                                         |
 | Next generation                                    | $1.2M        | Launches a new phone: higher appeal and a fresh lifecycle. Takes 6 months. Half of the old stock is written off. There is no last generation: from the fourth on, each costs the same as the fourth                                                               |
 
-**How the Engineering screen is laid out.** Two main actions. **Phone** shows, from top to bottom: Design and Performance as icons under _This phone · G1_ (they are built for the current generation and set back by a new one), the handset itself, and one **Next generation** button, which opens its price, time and Buy button (and shows its progress once under way). The 📊 icon in the top-right corner opens the **competitor analysis**: every phone on sale, whether yours is behind, its ageing and its recall risk. "‹ Phone" goes back. **Operating system** holds the platform the company keeps across generations: the system itself and the Ecosystem built on it.
+**How the Engineering screen is laid out.** Two main actions. **Phone** shows, from top to bottom: Design and Performance as icons under _This phone · G1_ (they are built for the current generation and set back by a new one), the handset itself, and one **Next generation** button, which opens its price, time and Buy button (and shows its progress once under way). The 📊 icon in the top-right corner opens the **competitor analysis**: every phone on sale, whether yours is behind, its aging and its recall risk. "‹ Phone" goes back. **Operating system** holds the platform the company keeps across generations: the system itself and the Ecosystem built on it.
 
-**What a new generation keeps.** Product design and Performance are built for the current phone, so each drops one level when a new generation launches (which can lower the phone's class until they are back). Re-fitting a dropped level to the new phone costs half the usual price and takes half the usual time. Operating system and Ecosystem belong to the company and carry over in full. The Next generation tile says what a launch would set back before you buy it.
+**What a new generation keeps.** Product design and Performance are built for the current phone, so each starts again from zero when a new generation launches, for you and for rivals alike (the phone's class falls back to Essential until they are rebuilt). Re-fitting a lost level to the new phone costs half the usual price and takes half the usual time. Operating system and Ecosystem belong to the company and carry over in full. The Next generation tile says what a launch would set back before you buy it.
 
 **Falling behind.** Appeal is also judged against what else is on sale. For each generation your phone is behind the newest one any other company sells, it loses 4 appeal, up to 12. The same applies to rivals when you are ahead. So new generations keep mattering after base appeal reaches its ceiling of 97: launching keeps you level, and skipping one lets rivals date your phone. Competitor analysis, under Phone on the Engineering screen, shows where you stand.
 
@@ -309,11 +309,11 @@ Only **Compliance** is bought region by region. **Legal** and **Audit** are boug
 - **Regulator scrutiny and your interest rate** use your **average Compliance across the regions you sell in**: Compliance 2 at home and 0 in a new region is an average of 1. Each level of the average cuts regulator pressure by 25%, with no rounding (see Scrutiny).
 - **Legal and Audit** apply everywhere at the level you hold.
 
-| Track              | Level 1                                                   | Level 2                                                     | Level 3                                       |
-| ------------------ | --------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------- |
-| Compliance ($300k) | Unlocks entry into unregulated regions; entry 15% cheaper | Unlocks Asia and Africa                                     | Market entry one month faster                 |
-| Legal ($350k)      | Rivals' product projects take 25% longer                  | Recalls cost half; rival price wars last half as long       | Rivals' reach grows 20% slower where you sell |
-| Audit ($300k)      | ERP system: interest −1.5 points per Audit level          | Internal controls: collections rise from 60% to 80% a month | Big-firm external audit: credit limit +50%    |
+| Track              | Level 1                                                         | Level 2                                                     | Level 3                                       |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------- |
+| Compliance ($300k) | Unlocks entry into regions next door to home; entry 15% cheaper | Unlocks regions further from home                           | Market entry one month faster                 |
+| Legal ($350k)      | Rivals' product projects take 25% longer                        | Recalls cost half; rival price wars last half as long       | Rivals' reach grows 20% slower where you sell |
+| Audit ($300k)      | ERP system: interest −1.5 points per Audit level                | Internal controls: collections rise from 60% to 80% a month | Big-firm external audit: credit limit +50%    |
 
 ### Badges
 
@@ -333,7 +333,7 @@ Engineering's badge has three levels, the **phone class**, from the Product desi
 | 🥈 Signature | 2 levels in total | 3% higher            |
 | 🥇 Flagship  | 4 levels in total | 6% higher            |
 
-It applies in every region. A new generation sets Design and Performance back a level each, so the class can drop at launch until they are re-fitted.
+It applies in every region. A new generation starts Design and Performance again from zero, so the class falls back to Essential at launch until they are re-fitted.
 
 ## Regions: entry, departments and price
 
@@ -386,7 +386,7 @@ Decisions pause the game until you answer.
 
 ## Share price, IPO and dividends
 
-The share price is the score that decides the game. It starts at $0.25 with 16 million shares: the $4M you were given. While you burn that cash the price falls, and it recovers with revenue and profit.
+The share price is the score that decides the game. It starts at $0.25 with 16 million shares. While you burn that cash the price falls, and it recovers with revenue and profit.
 
 **What the company is worth** = annual profit × a multiple + half of annual revenue + cash − debt. Each month the price closes a quarter of the gap to that value.
 
@@ -459,14 +459,14 @@ The board's confidence in you is a score from 0 to 100, shown as a face in the t
 
 ## Board warnings
 
-When a problem has been ignored for a long time, the board interrupts with a pop-up that pauses the game. There are at most three per game, and never two about the same thing, so each one is worth acting on. The first six months are quiet.
+When a problem has been ignored for a long time, the board interrupts with a pop-up that pauses the game. There is one for each kind of problem and never two about the same thing, so each one is worth acting on. The first six months are quiet.
 
 | Warning             | Triggers when                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------- |
 | Losing money        | 6 months of losses in a row                                                                       |
 | Scrutiny            | A meter at 60 or above for 4 months, with the matching track below level 3 and not being upgraded |
 | Capacity            | Buyers wanted at least 25% more phones than you sold for 6 months, with no expansion under way    |
-| Ageing phone        | The phone is 30 months old with no next generation under way                                      |
+| Aging phone         | The phone is 30 months old with no next generation under way                                      |
 | Advertising on hold | Advertising has been paused for 4 months                                                          |
 
 If several are due in the same month, the one highest in this list is shown. Each pop-up has a button that opens the screen where you fix it.
@@ -477,14 +477,15 @@ If several are due in the same month, the one highest in this list is shown. Eac
 - **Warnings list** (bottom left, above the projects in progress; on a phone, above the map buttons): everything going wrong that you can still act on. Orange is building up, red is about to cost you. Each row says what happens and when, with a bar showing how far along it is, and tapping it opens the screen that deals with it. It lists: cases in court and the months to the ruling (red in the last month); teams too small for the levels they hold, with the number of consultants covering and their monthly cost; a chief officer about to resign; scrutiny meters at 60 or above (red from 90) with the standing penalty; problems the board will warn you about and how long until it does (red once it has); and the board itself when it is furious.
 - **Map modes**: Share, Awareness, Profit, Rivals (who leads each region) and Supply (red where a region is short of phones, blue where it has capacity to spare, with the percentage on the label).
 - **Dashboard**: where you stand today (cash, share price, global share, profitable months, factory use, advertising), the board's mood and what drives it, the IPO checklist and dividend buttons, results for the last closed quarter and the last fiscal year against the period before, charts of the share price, cash, revenue, profit and market share, the three scrutiny meters, the department budget table, and last month in detail. The fiscal year is the calendar year.
-- **Region panel**: tap a region to open it. It shows one view at a time, the same one the map is coloured by, and its tabs switch both together. Share: your share, units sold, **Demand here, and why**, who is winning and the region's news. Awareness: awareness, reach and word of mouth. Profit: profit, revenue, selling cost and the regional price. Rivals: everyone's share and price, and your price. Supply: the factory, stock, shipping and the supply and demand chart. A region you have not entered shows the entry decision instead.
+- **Region panel**: tap a region to open it. It shows one view at a time, the same one the map is coloured by, and its tabs switch both together. Share: your share, units sold, **Demand here, and why**, who is winning and the region's news. Reach: awareness, reach and word of mouth (on the map each region shows its awareness and reach and is coloured by reach). Profit: profit, revenue, selling cost and the regional price. Rivals: everyone's share and price, and your price. Supply: the factory, stock, shipping and the supply and demand chart. A region you have not entered shows the entry decision instead.
 - **Demand here, and why** (region panel, Share view): the number of phones buyers wanted from you last month, how much that moved, and the main reason in one line. Below it, every driver with its value now, its value before, and the phones a month its change gained or lost: buyers in the region, awareness, reach, phone appeal, your price against what buyers expect, rivals (with each rival's price, so undercutting shows), and loyalty or Marketing staffing when they matter. Compare with last month, 6 months or a year ago.
-- **News**: everything that has happened, newest first. Each region's Share view shows its own news.
+- **News** and **Memos**: two tiles on the bottom bar over the same record, newest first. **News** is what happens around you: Internal gossip and External news, and any minor lawsuit waiting for an answer. **Memos** is what is written to you as CEO: Board memos, Internal memos and Legal memos, and any major lawsuit waiting for an answer. Each has filter chips for its kinds. A memo is cleared away once it is more than 12 months old; the news is kept. The Memos tile counts the memos that have arrived since you last opened it plus major lawsuits to answer (with a ⚠ while a major lawsuit is waiting); the News tile counts minor lawsuits to answer. Each region's Share view shows its own news.
+- **Internal memos**: your chief officers put their advice in writing. A memo names a problem in their own department with the figures behind it, recommends what to do, is signed by the officer, and carries a button that opens the screen that deals with it. At most one arrives every 2 months, the same officer writes at most every 4 months, and a subject is not raised again for a year. An empty seat, or an officer still settling in, writes nothing. Memos are advice only: ignoring one costs nothing by itself. The thresholds are under `memo` in `src/industries/consumer-electronics.ts`.
 - **Speed**: pause, 1× (10 seconds a month), 2× and 4×.
 
 ## A reasonable opening
 
-1. Split the $4M and hire your chief officers: at least a CMO and a COO on day one. Hire 5 people into Marketing, then buy Online ads 1 and a first sales channel at home. Hire the other teams only when you have something for them to do. Leave the rest of the $4M in the bank: it has to carry about a year of losses.
+1. Split the starting cash and hire your chief officers: at least a CMO and a COO on day one. Hire 5 people into Marketing, then buy Online ads 1 and a first sales channel at home. Hire the other teams only when you have something for them to do. Leave the rest of the $4M in the bank: it has to carry about a year of losses.
 1. When the factory sells out, add a shift first (quick and cheap), then hire Operations up to 10 and add a line.
 1. Buy Compliance 1 at home before your first entry, then enter the region next door.
 1. In the new region build awareness and reach. Compliance there is worth buying once regulators start paying attention.
@@ -507,3 +508,13 @@ Your portrait in the top bar opens your profile: time in the job, how the board 
 | Leadership coaching | $200k | 5      | Hold a town hall       | +10 loyalty for every chief officer      | $25k     | 9 mo  |
 
 These are nudges, not fixes: the board, scrutiny and awareness all drift back toward what the company's results justify.
+
+## Opening a new market
+
+Pick a region on the map and press **Start** on its Enter market row. That opens the project for that market: a checklist with one line for each team that has a part in it: the chief officers, an ERP system (Audit level 1, in Finance), Compliance, calm regulators, the money in the Marketing fund, people on loan from the home Marketing team (10), Operations team (3) and Legal team (2), and whether the region may be supplied from home. All of these are requirements: nothing on the list merely slows the entry down, and once it starts it runs at full speed. The people on loan are spoken for while the market opens, so they cannot build anything else, and they return to their teams the month it opens. Start is always available; the checklist is what decides. Tap a line to go and deal with it, then start the entry from the same pane once every line is in place. Shipping from home can be switched on or off here before you enter, and afterwards from the region's Supply view.
+
+## Finance team and cases in the News
+
+Finance has a team of its own in your home region. It builds and keeps Audit (including the ERP system), is hired and trained from the Finance screen, and is paid from the Finance fund. Legal's home team builds Compliance and Legal.
+
+Every lawsuit waiting for an answer appears in a highlighted box with **Settle**, **Contest** and **Details**: a **Major** one (red: big enough to take a real bite out of your cash) at the top of the **Memos**, a **Minor** one (amber) at the top of the **News**. A major lawsuit does not pop up, but the clock stops when one arrives. A case you do not answer in time is settled by your lawyers.

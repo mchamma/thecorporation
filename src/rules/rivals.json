@@ -1,7 +1,7 @@
 {
     "movesPerMonth": 1,
-    "moveChance": 0.5,
-    "firstEntryMonth": 30,
-    "monthsBetweenEntries": 12,
-    "levelUnlockMonths": [0, 30, 60]
+    "moveChance": 0.45,
+    "firstEntryMonth": 33,
+    "monthsBetweenEntries": 13,
+    "levelUnlockMonths": [0, 33, 66]
 }

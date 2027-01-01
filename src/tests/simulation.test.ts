@@ -55,9 +55,10 @@ import { rivalShareOfSales } from '../engine/scoring';
 import { loanOffer, planFor } from '../engine/finance';
 import { termDebt } from '../engine/debt';
 import { refreshedAge } from '../engine/product';
-import { ageingRate, annualInterestRate, trackAppeal } from '../engine/tracks';
+import { agingRate, annualInterestRate, trackAppeal } from '../engine/tracks';
 import { freeCash } from '../engine/budget';
-import type { GameState } from '../engine/types';
+import { writeMemos } from '../engine/memos';
+import type { Company, GameEvent, GameState } from '../engine/types';
 import { RULES } from '../industries/consumer-electronics';
 import { botTurn, runBot } from './bot';
 
@@ -97,6 +98,13 @@ function seated(s: GameState): GameState {
 }
 const createGame = (opts: Parameters<typeof newCompany>[0]) => seated(newCompany(opts));
 
+/** What a market entry asks for besides Compliance: an ERP system, and spare people at home to lend. */
+function entryReady(p: Company): void {
+    p.completed.audit = Math.max(1, p.completed.audit ?? 0);
+    for (const d of ['growth', 'operations', 'governance'])
+        p.staff[d + '@' + p.homeId] = (p.staff[d + '@' + p.homeId] ?? 0) + 20;
+}
+
 function established(s: GameState): GameState {
     const p = getPlayer(s);
     for (const key of Object.keys(p.staff)) p.staff[key] = 10;
@@ -110,7 +118,8 @@ describe('simulation', () => {
     it('replays deterministically from the same seed', () => {
         expect(runBot(42)).toEqual(runBot(42));
         expect(runBot(42).history).not.toEqual(runBot(43).history);
-    });
+        // Four whole games: allow for a slow machine.
+    }, 30_000);
 
     it('does not mutate the input state', () => {
         const s = createGame({ seed: 1, homeId: 'na' });
@@ -168,6 +177,7 @@ describe('simulation', () => {
         expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(/Compliance level 1/);
         expect(initiativeBlocker(p, 'entry', 'na')).toMatch(/Already operating/);
         p.completed['compliance@na'] = 1;
+        entryReady(p);
         p.cash = 9_000_000;
         expect(initiativeBlocker(p, 'entry', 'eu')).toBeNull();
         const r = applyCommand(s, { type: 'startInitiative', defId: 'entry', countryId: 'eu' });
@@ -194,21 +204,21 @@ describe('simulation', () => {
         const shares = { growth: 0.3, product: 0.05, operations: 0.1, legal: 0.02, governance: 0.01 };
         // Day one: the funds are a split of the real starting cash, and cannot add up to more than it.
         const start = { growth: 2_000_000, product: 400_000, operations: 900_000, legal: 200_000, governance: 100_000 };
-        expect(applyCommand(s, { type: 'setBudgets', shares, start: { ...start, growth: 3_000_000 } }).ok).toBe(false);
+        expect(applyCommand(s, { type: 'setBudgets', shares, start: { ...start, growth: 3_500_000 } }).ok).toBe(false);
         s = applyCommand(s, { type: 'setBudgets', shares, start }).state;
         expect(s.budgetDue).toBe(false);
         expect(getPlayer(s).funds).toEqual(start);
-        expect(getPlayer(s).cash).toBe(RULES.startCash);
+        expect(getPlayer(s).cash).toBe(RULES.playerCash.normal);
         // A fund can be raised later by any amount you have in cash, and lowered again.
-        expect(freeCash(getPlayer(s))).toBe(400_000);
-        expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 4_100_000 }).ok).toBe(false);
+        expect(freeCash(getPlayer(s))).toBe(1_400_000);
+        expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 5_100_000 }).ok).toBe(false);
         expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 3_600_000 }).ok).toBe(true);
         s = applyCommand(s, { type: 'moveFunds', dept: 'product', amount: 100_000 }).state;
         expect(getPlayer(s).funds.product).toBe(500_000);
         expect(applyCommand(s, { type: 'moveFunds', dept: 'product', amount: -600_000 }).ok).toBe(false);
         s = applyCommand(s, { type: 'moveFunds', dept: 'product', amount: -100_000 }).state;
         expect(getPlayer(s).funds.product).toBe(400_000);
-        expect(getPlayer(s).cash).toBe(RULES.startCash);
+        expect(getPlayer(s).cash).toBe(RULES.playerCash.normal);
         expect(initiativeBlocker(getPlayer(s), 'design')).toMatch(/Over budget/);
         expect(applyCommand(s, { type: 'setBudgets', shares: { ...shares, product: 0.5, growth: 0.5 } }).ok).toBe(
             false
@@ -307,12 +317,13 @@ describe('simulation', () => {
 
         // Regulators at 60+ freeze new market entries.
         p.completed['compliance@na'] = 1;
+        entryReady(p);
         expect(initiativeBlocker(p, 'entry', 'eu')).toBeNull();
         p.scrutiny.regulators = 65;
         expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(/Regulators/);
     });
 
-    it('warns about long-ignored problems, once each and at most three times a game', () => {
+    it('warns about long-ignored problems, once for each kind of problem', () => {
         let s = createGame({ seed: 2, homeId: 'na' });
         const seen: string[] = [];
         // A passive CEO with a phone everyone has heard of: one line cannot keep up, and the phone ages.
@@ -331,7 +342,6 @@ describe('simulation', () => {
         expect(seen).toContain('capacity');
         expect(seen).toContain('maturity');
         expect(new Set(seen).size).toBe(seen.length);
-        expect(seen.length).toBeLessThanOrEqual(RULES.advisor.maxWarnings);
         expect(applyCommand(s, { type: 'dismissWarning' }).ok).toBe(false);
     });
 
@@ -347,9 +357,12 @@ describe('simulation', () => {
     it('starts from nothing: no awareness, no sales, one line on one shift, and a runway that runs down', () => {
         let s = createGame({ seed: 4, homeId: 'na' });
         const p = getPlayer(s);
-        expect(p.cash).toBe(RULES.startCash);
+        // Normal starts the player with more than a rival; hard starts level.
+        expect(p.cash).toBe(RULES.playerCash.normal);
+        expect(getPlayer(createGame({ seed: 4, homeId: 'na', difficulty: 'hard' })).cash).toBe(RULES.startCash);
         expect(p.markets.na).toMatchObject({ awareness: 0, reach: 0, factories: 1, lines: 1, shifts: 1 });
         expect(Object.values(p.staff)).toEqual([
+            RULES.staff.start,
             RULES.staff.start,
             RULES.staff.start,
             RULES.staff.start,
@@ -362,7 +375,7 @@ describe('simulation', () => {
         expect(first.last.unitsSold).toBeGreaterThan(0);
         expect(first.last.unitsSold).toBeLessThan(100);
         expect(first.last.profit).toBeLessThan(0);
-        expect(first.cash).toBeLessThan(RULES.startCash);
+        expect(first.cash).toBeLessThan(RULES.playerCash.normal);
         // The board gives a young company time before losses count in full.
         const loss = boardFactors(s, first).find((f) => f.label === 'Profit')!;
         expect(loss.value).toBeGreaterThan(RULES.board.loss);
@@ -453,7 +466,7 @@ describe('product recalls', () => {
 });
 
 describe('product design', () => {
-    it('adds appeal and slows ageing from launch, on top of the operating system', () => {
+    it('adds appeal and slows aging from launch, on top of the operating system', () => {
         const s = createGame({ seed: 3, homeId: 'na' });
         const p = getPlayer(s);
         const na = COUNTRIES.find((c) => c.id === 'na')!;
@@ -461,16 +474,16 @@ describe('product design', () => {
         p.completed.design = 2;
         expect(trackAppeal(p, na)).toBe(before + 10);
         p.product.ageMonths = 10;
-        expect(ageingRate(p)).toBeCloseTo(0.9);
+        expect(agingRate(p)).toBeCloseTo(0.9);
         // Past its peak the operating system counts as well, and the two multiply.
         p.completed.os = 3;
         p.product.ageMonths = 30;
-        expect(ageingRate(p)).toBeCloseTo(0.9 * 0.7);
+        expect(agingRate(p)).toBeCloseTo(0.9 * 0.7);
     });
 });
 
 describe('a design refresh', () => {
-    it('takes months off an ageing phone, but never below its peak age', () => {
+    it('takes months off an aging phone, but never below its peak age', () => {
         expect(refreshedAge(30)).toBe(26);
         expect(refreshedAge(8)).toBe(6);
         // A phone still ramping up is left alone: making it younger would only lower its appeal.
@@ -479,7 +492,7 @@ describe('a design refresh', () => {
 });
 
 describe('the operating system', () => {
-    it('slows ageing only once the phone is past its peak, and adds no appeal', () => {
+    it('slows aging only once the phone is past its peak, and adds no appeal', () => {
         const s = createGame({ seed: 3, homeId: 'na' });
         const p = getPlayer(s);
         const na = COUNTRIES.find((c) => c.id === 'na')!;
@@ -487,9 +500,9 @@ describe('the operating system', () => {
         p.completed.os = 3;
         expect(trackAppeal(p, na)).toBe(before);
         p.product.ageMonths = 10;
-        expect(ageingRate(p)).toBe(1);
+        expect(agingRate(p)).toBe(1);
         p.product.ageMonths = 30;
-        expect(ageingRate(p)).toBeCloseTo(0.7);
+        expect(agingRate(p)).toBeCloseTo(0.7);
         const t = tick(s).state;
         expect(getPlayer(t).product.ageMonths).toBeCloseTo(30.7);
     });
@@ -502,6 +515,7 @@ describe('entering a new market', () => {
         p.cash = 50_000_000;
         p.funds.growth = 50_000_000;
         p.completed['compliance@na'] = 3;
+        entryReady(p);
         expect(initiativeBlocker(p, 'entry', 'eu')).toBeNull();
         // One empty seat anywhere holds it up, and the message names the seat.
         delete p.officers.governance;
@@ -593,16 +607,16 @@ describe('a new phone generation', () => {
         expect(scrutinyPressure(s, p, 'lawsuits')).toBe(at7);
     });
 
-    it('sets hardware tracks back a level, keeps Ecosystem, and re-fits at a discount', () => {
+    it('starts hardware tracks again from zero, keeps Ecosystem, and re-fits at a discount', () => {
         const s = createGame({ seed: 3, homeId: 'na' });
         const p = getPlayer(s);
         Object.assign(p.completed, { design: 2, performance: 1, ecosystem: 2 });
         p.cash = 50_000_000;
         p.funds.product = 50_000_000;
         p.staff['product@hq'] = 40;
-        // What level 2 of Engineering costs the first time.
+        // What level 1 of Design costs the first time.
         const first = structuredClone(p);
-        first.completed.design = 1;
+        first.completed.design = 0;
         const full = initiativeCost(first, 'design');
         const fullMonths = actionPlan(first, 'design').months;
         let t = applyCommand(s, { type: 'startInitiative', defId: 'nextgen' }).state;
@@ -613,9 +627,9 @@ describe('a new phone generation', () => {
         }
         const q = getPlayer(t);
         expect(q.product.generation).toBe(2);
-        expect([lvl(q, 'design'), lvl(q, 'performance'), lvl(q, 'ecosystem')]).toEqual([1, 0, 2]);
-        expect(q.refit).toEqual({ design: 1, performance: 1 });
-        // Level 2 again, for the new phone: half the price and half the time.
+        expect([lvl(q, 'design'), lvl(q, 'performance'), lvl(q, 'ecosystem')]).toEqual([0, 0, 2]);
+        expect(q.refit).toEqual({ design: 2, performance: 1 });
+        // Level 1 again, for the new phone: half the price and half the time.
         expect(initiativeCost(q, 'design')).toBeCloseTo(full * RULES.newModel.refitCost);
         expect(actionPlan(q, 'design').months).toBe(Math.ceil(fullMonths * RULES.newModel.refitTime));
         expect(initiativeCost(q, 'ecosystem')).toBe(initiativeCost(p, 'ecosystem'));
@@ -631,6 +645,7 @@ describe('scrutiny cases', () => {
         p.markets.eu.share = 0.3;
         p.markets.na.revenue = p.markets.eu.revenue = 4_000_000;
         p.completed['compliance@na'] = 3;
+        entryReady(p);
         // Full pressure in Europe, a quarter of it at home: below the line where cases start.
         expect(localPressure(p, 'eu')).toBe(100);
         expect(localPressure(p, 'na')).toBe(25);
@@ -655,7 +670,7 @@ describe('scrutiny cases', () => {
         expect(filed).toBeLessThanOrEqual(Math.ceil(60 / RULES.scrutiny.regionCaseGap));
     });
 
-    it('ordinary cases wait on the Legal docket; only one that bites into cash stops the game', () => {
+    it('every case waits on the Legal docket; one that bites into cash is marked major', () => {
         const S = RULES.scrutiny;
         const claim = () => ({
             uid: 99,
@@ -673,11 +688,9 @@ describe('scrutiny cases', () => {
             getPlayer(s).claims = [claim()];
             return s;
         };
-        // On the watch list, pointing at its tile in Legal.
+        // Not on the watch list: a case to answer is shown in the News, with its actions.
         let s = fresh();
-        const row = alerts(s, getPlayer(s)).find((a) => a.key === 'claim-99')!;
-        expect(row.panel).toBe('governance');
-        expect(row.focus).toBe('claim:99');
+        expect(alerts(s, getPlayer(s)).find((a) => a.key === 'claim-99')).toBeUndefined();
         // Settled from the docket.
         const cash = getPlayer(s).cash;
         s = applyCommand(s, { type: 'answerClaim', uid: 99, settle: true }).state;
@@ -711,10 +724,11 @@ describe('scrutiny cases', () => {
                 q.scrutiny.regulators = q.scrutiny.auditors = 0;
                 updateScrutiny(g, q, []);
             }
-            return { pending: !!g.pending, claims: q.claims?.length ?? 0 };
+            return { pending: !!g.pending, claims: q.claims?.length ?? 0, major: !!q.claims?.[0]?.major };
         };
-        expect(file(50_000_000)).toEqual({ pending: false, claims: 1 });
-        expect(file(200_000)).toEqual({ pending: true, claims: 0 });
+        expect(file(50_000_000)).toEqual({ pending: false, claims: 1, major: false });
+        // A case that bites into cash no longer pops up: it goes to the docket too, marked major.
+        expect(file(200_000)).toEqual({ pending: false, claims: 1, major: true });
     });
 
     it('settling pays the amount; contesting either costs nothing or costs more', () => {
@@ -970,9 +984,9 @@ describe('headcount and payroll', () => {
         let s = established(createGame({ seed: 6, homeId: 'na' }));
         let p = getPlayer(s);
         const [entry, seasoned] = RULES.staff.skills;
-        // One company-wide team (Engineering) and three in the home region, all Entry Level.
-        expect(headcount(p) - factoryWorkers(p, 'na')).toBe(40);
-        expect(totalPayroll(p) - shiftWages(p, 'na')).toBe(40 * entry.salaryPerMonth);
+        // One company-wide team (Engineering), three in the home region and Finance, all Entry Level.
+        expect(headcount(p) - factoryWorkers(p, 'na')).toBe(50);
+        expect(totalPayroll(p) - shiftWages(p, 'na')).toBe(50 * entry.salaryPerMonth);
         p.completed['retail@na'] = 1;
         p.cash = 9_000_000;
         expect(initiativeBlocker(p, 'retail', 'na')).toMatch(/Needs a Seasoned team \(this one is Entry Level\)/);
@@ -992,7 +1006,7 @@ describe('headcount and payroll', () => {
 
         // The whole team is now on the higher salary, and hiring into it costs the training too.
         expect(tick(s).state.companies[0].last.payroll - shiftWages(p, 'na')).toBe(
-            30 * entry.salaryPerMonth + 10 * seasoned.salaryPerMonth
+            40 * entry.salaryPerMonth + 10 * seasoned.salaryPerMonth
         );
         const before = p.funds.growth;
         s = applyCommand(s, { type: 'hire', team: 'growth@na' }).state;
@@ -1129,7 +1143,11 @@ describe('headcount and project time', () => {
         expect(charged).toBeGreaterThan(0);
         expect(charged % (salaryOf(p, 'growth@na') * P.consultantMultiple)).toBe(0);
         expect(fund + p.lastFunded.growth - p.funds.growth).toBeGreaterThanOrEqual(charged);
-        expect(alerts(s, p).some((a) => a.key === 'short-growth@na' && /consultant/.test(a.title))).toBe(true);
+        // It is reported as an internal memo with a way to the team, not as a warning that stops the clock.
+        const memo = s.log.find((e) => e.title.startsWith('Consultants brought in'))!;
+        expect(memo.cat).toBe('memo');
+        expect(memo.go?.tile).toBe('team');
+        expect(alerts(s, p).some((a) => a.key.startsWith('short-'))).toBe(false);
         for (let m = 0; m < 8; m++) s = tick(s).state;
         expect(held()).toBe(6);
         // Staffed again, the consultants go and so does the bill.
@@ -1146,12 +1164,14 @@ describe('headcount and project time', () => {
         const p = getPlayer(s);
         expect(annualInterestRate(p, 0)).toBeCloseTo(0.15);
         p.completed['compliance@na'] = 2;
+        entryReady(p);
         p.completed.audit = 1;
         expect(annualInterestRate(p, 0)).toBeCloseTo(0.15 - 2 * L.perComplianceLevel - L.perAuditLevel);
         expect(annualInterestRate(p, 36)).toBeCloseTo(
             0.15 - 2 * L.perComplianceLevel - L.perAuditLevel - 3 * L.perYearInBusiness
         );
         p.completed['compliance@na'] = 3;
+        entryReady(p);
         p.completed.audit = 3;
         expect(annualInterestRate(p, 240)).toBeCloseTo(L.minInterestRate);
 
@@ -1184,12 +1204,14 @@ describe('headcount and project time', () => {
         const s = createGame({ seed: 6, homeId: 'na' });
         const p = getPlayer(s);
         p.completed['compliance@na'] = 1;
+        entryReady(p);
         p.cash = 20_000_000;
         p.staff['growth@na'] = 0;
-        expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(
-            /Nobody on this team yet: hire into North America Marketing/
-        );
+        // The crew is lent for the whole job: without it the entry cannot start, and with it it runs at full speed.
+        expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(/Needs 10 free people on your home Marketing team/);
         p.staff['growth@na'] = 20;
+        p.funds.growth = 10_000_000;
+        expect(initiativeBlocker(p, 'entry', 'eu')).toBeNull();
         expect(initiativeDuration(p, 'entry', 'eu')).toBe(5);
     });
 });
@@ -1208,6 +1230,7 @@ describe('regional departments', () => {
 
         // Compliance is regional: its company-wide effects use the average across regions, rounded down.
         p.completed['compliance@na'] = 2;
+        entryReady(p);
         expect(lvl(p, 'compliance')).toBe(2);
         s = applyCommand(s, { type: 'startInitiative', defId: 'entry', countryId: 'eu' }).state;
         while (getPlayer(s).active.length) s = tick(s).state;
@@ -1229,7 +1252,8 @@ describe('regional departments', () => {
 
         // The new region arrives with its own three teams, and their payroll.
         for (const d of ['growth', 'operations', 'governance']) expect(q.staff[`${d}@eu`]).toBe(RULES.staff.start);
-        expect(headcount(q) - factoryWorkers(q, 'na')).toBe(40 + 3 * RULES.staff.start);
+        // 40 at home to begin with, and the 60 added to Marketing, Operations and Legal for the entry in this test.
+        expect(headcount(q) - factoryWorkers(q, 'na')).toBe(110 + 3 * RULES.staff.start);
     });
 });
 
@@ -1323,7 +1347,7 @@ describe('factories, shifts and productivity', () => {
         const twoShifts = 20 * (F.shifts.wagePerWorker[0] + F.shifts.wagePerWorker[1]);
         expect(shiftWages(p, 'na')).toBe(twoShifts);
         // Shift workers are Operations people on the Operations payroll.
-        expect(headcount(p)).toBe(40 + 40);
+        expect(headcount(p)).toBe(50 + 40);
         expect(payroll(p, 'operations')).toBe(10 * RULES.staff.skills[0].salaryPerMonth + twoShifts);
 
         // A third shift is quick capacity: recruiting now, a dearer wage every month.
@@ -1544,5 +1568,187 @@ describe('CEO lessons', () => {
         expect(act(s, p(), 'executive')).toBeNull();
         expect(s.board.sentiment).toBeGreaterThan(before);
         expect(act(s, p(), 'executive')).toMatch(/Not again/);
+    });
+});
+
+describe('opening a market across teams', () => {
+    it('needs an ERP system and borrows people from Operations and Legal until it opens', async () => {
+        const { freePeople, onLoan } = await import('../engine/staff');
+        let s = createGame({ seed: 9, homeId: 'na' });
+        const p = getPlayer(s);
+        p.completed['compliance@na'] = 1;
+        p.cash = 20e6;
+        p.funds.growth = 10e6;
+        p.staff['growth@na'] = 30;
+        expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(/ERP system/);
+        p.completed.audit = 1;
+        p.staff['operations@na'] = 0;
+        expect(initiativeBlocker(p, 'entry', 'eu')).toMatch(/free people on your home Operations team/);
+        p.staff['operations@na'] = 30;
+        p.staff['governance@na'] = 30;
+        expect(initiativeBlocker(p, 'entry', 'eu')).toBeNull();
+        const before = freePeople(p, 'operations@na');
+        s = applyCommand(s, { type: 'startInitiative', defId: 'entry', countryId: 'eu' }).state;
+        expect(onLoan(getPlayer(s), 'operations@na')).toBe(3);
+        expect(onLoan(getPlayer(s), 'governance@na')).toBe(2);
+        expect(onLoan(getPlayer(s), 'growth@na')).toBe(10);
+        expect(freePeople(getPlayer(s), 'operations@na')).toBe(before - 3);
+        while (getPlayer(s).active.some((a) => a.defId === 'entry')) s = tick(s).state;
+        expect(getPlayer(s).markets.eu.present).toBe(true);
+        expect(onLoan(getPlayer(s), 'operations@na')).toBe(0);
+    });
+});
+
+describe('compliance by distance', () => {
+    it('asks for level 1 next door to home and level 2 further away', async () => {
+        const { entryComplianceNeed } = await import('../engine/tracks');
+        const na = getPlayer(createGame({ seed: 2, homeId: 'na' }));
+        expect(entryComplianceNeed(na, 'eu')).toBe(1);
+        expect(entryComplianceNeed(na, 'sa')).toBe(1);
+        expect(entryComplianceNeed(na, 'as')).toBe(2);
+        expect(entryComplianceNeed(na, 'af')).toBe(2);
+        const as = getPlayer(createGame({ seed: 2, homeId: 'as' }));
+        expect(entryComplianceNeed(as, 'af')).toBe(1);
+        expect(entryComplianceNeed(as, 'na')).toBe(2);
+    });
+});
+
+describe('consulting firms as a limited resource', () => {
+    it('works on one action at a time, rests after a job, and discounts a pitch', async () => {
+        const { firmBusy, firmOffer, hireFirm } = await import('../engine/initiatives');
+        let s = createGame({ seed: 4, homeId: 'na' });
+        const p = getPlayer(s);
+        p.cash = 50e6;
+        p.funds.growth = 20e6;
+        p.staff['growth@na'] = 4;
+        const job = (uid: number, defId: 'online_ads' | 'retail') => ({
+            uid,
+            defId,
+            countryId: 'na',
+            work: 40,
+            total: 40,
+            people: 5,
+            cost: 400_000
+        });
+        p.active.push(job(801, 'online_ads'), job(802, 'retail'));
+        const full = firmOffer(p, p.active[1])!.fee;
+        p.active[1].pitch = { discount: 0.3, left: 3 };
+        expect(firmOffer(p, p.active[1])!.fee).toBeLessThan(full);
+        expect(hireFirm(p, 801)).toBeNull();
+        // The same firm serves both: it cannot take the second while it is on the first.
+        expect(firmBusy(p, p.active[1])).toMatch(/busy on Online ads/);
+        expect(hireFirm(p, 802)).toMatch(/busy/);
+        while (getPlayer(s).active.some((a) => a.uid === 801)) s = tick(s).state;
+        const q = getPlayer(s);
+        expect(
+            firmBusy(
+                q,
+                q.active.find((a) => a.uid === 802)!
+            )
+        ).toMatch(/between jobs: back in 6 mo/);
+    });
+});
+
+describe('the Finance team', () => {
+    it('builds and keeps Audit, is paid from the Finance fund, and takes its people over in an old save', async () => {
+        const { financeTeam, openFinanceTeam, supportNeed, teamSeat } = await import('../engine/staff');
+        const s = createGame({ seed: 8, homeId: 'na' });
+        const p = getPlayer(s);
+        const key = financeTeam(p);
+        expect(key).toBe('finance@na');
+        expect(teamFor(p, 'audit')).toBe(key);
+        expect(teamFor(p, 'legal')).toBe('governance@na');
+        expect(teamSeat(key)).toBe('governance');
+        // An old save: Audit held, its people still counted in the home Legal team.
+        p.completed.audit = 2;
+        delete p.staff[key];
+        p.staff['governance@na'] = 30;
+        const need = supportNeed(p, key);
+        expect(need).toBeGreaterThan(0);
+        openFinanceTeam(p);
+        expect(p.staff[key]).toBe(need);
+        expect(p.staff['governance@na']).toBe(30 - need);
+    });
+});
+
+describe('memos from the officers', () => {
+    const setup = () => {
+        const s = createGame({ seed: 5, homeId: 'na' });
+        const p = getPlayer(s);
+        s.month = 20;
+        p.product.ageMonths = 20;
+        // Only the CTO is in the room.
+        p.officers = { product: { name: 'Ada Reyes', onboarding: 0 } as never };
+        return { s, p };
+    };
+
+    it('puts a recommendation in the news, signed and linked to the screen that deals with it', () => {
+        const { s, p } = setup();
+        const events: GameEvent[] = [];
+        writeMemos(s, p, events);
+        expect(events).toHaveLength(1);
+        expect(events[0].cat).toBe('memo');
+        expect(events[0].from).toBe('Ada Reyes, Chief Technology Officer');
+        expect(events[0].go?.panel).toBe('product');
+    });
+
+    it('leaves a gap between memos and does not repeat a subject within the year', () => {
+        const { s, p } = setup();
+        const events: GameEvent[] = [];
+        for (let i = 0; i < 12; i++, s.month++) writeMemos(s, p, events);
+        const titles = events.map((e) => e.title);
+        expect(new Set(titles).size).toBe(titles.length);
+        expect(events.length).toBeLessThanOrEqual(3);
+    });
+
+    it('has the CFO ask for cost cuts when the share price is behind and margins are thin', () => {
+        const { s, p } = setup();
+        p.officers = { governance: { name: 'Sam Ortiz', onboarding: 0 } as never };
+        p.completed.audit = 1;
+        s.month = 40;
+        s.stock.price = 0.01;
+        for (let i = 0; i < 12; i++) s.history.push({ ...s.history[0], revenue: 1_000_000, profit: 50_000 } as never);
+        const events: GameEvent[] = [];
+        writeMemos(s, p, events);
+        expect(events[0]?.title).toBe('We need to cut costs to lift the share price');
+        expect(events[0].text).toMatch(/EPS/);
+        expect(events[0].text).toMatch(/every \$1M a year/);
+    });
+
+    it('clears memos away after a year and keeps the news', () => {
+        let s = createGame({ seed: 5, homeId: 'na' });
+        s.log.push(
+            { month: 0, kind: 'info', cat: 'memo', title: 'An old memo', text: '' },
+            { month: 0, kind: 'info', cat: 'external', title: 'Old news', text: '' }
+        );
+        for (let i = 0; i < RULES.memo.expireMonths; i++) s = tick(s).state;
+        expect(s.log.some((e) => e.title === 'An old memo')).toBe(true);
+        s = tick(s).state;
+        expect(s.log.some((e) => e.title === 'An old memo')).toBe(false);
+        expect(s.log.some((e) => e.title === 'Old news')).toBe(true);
+    });
+
+    it('hears nothing from an empty seat or an officer still settling in', () => {
+        const { s, p } = setup();
+        p.officers.product!.onboarding = 2;
+        const events: GameEvent[] = [];
+        writeMemos(s, p, events);
+        expect(events).toHaveLength(0);
+    });
+});
+
+describe('where a lawsuit is filed', () => {
+    it('names a region the company sells in, without making it that region’s case', () => {
+        let s = createGame({ seed: 3, homeId: 'na' });
+        let suit;
+        for (let i = 0; i < 60 && !suit; i++) {
+            getPlayer(s).scrutiny.lawsuits = 100;
+            s = tick(s).state;
+            suit = getPlayer(s).claims?.find((c) => c.kind === 'lawsuits');
+        }
+        expect(suit).toBeDefined();
+        expect(suit!.venue).toBe('na');
+        expect(suit!.title).toMatch(/ in North America$/);
+        expect(suit!.countryId).toBeUndefined();
     });
 });

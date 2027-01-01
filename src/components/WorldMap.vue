@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
-import { effectiveAwareness, isPrimed, marketPhase } from '../engine/market';
-import { WorldMapRenderer, type CountryLabel } from '../rendering/worldMap';
+import { effectiveAwareness, effectiveReach, isPrimed, marketPhase } from '../engine/market';
+import { WorldMapRenderer, type CountryLabel, type Flight } from '../rendering/worldMap';
 import { MAP_MODES, useGameStore } from '../stores/game';
 import { money, pct } from '../utils/format';
 
@@ -73,6 +73,10 @@ function supplyText(id: string): string {
     return 'balanced';
 }
 
+/** Dots beside the two figures of the Reach view: awareness and reach. */
+const KNOWN = 0xf5a623;
+const REACH = 0x7fd1ff;
+
 function valueText(id: string): string {
     const p = game.player!;
     const pos = p.markets[id];
@@ -80,7 +84,8 @@ function valueText(id: string): string {
         case 'share':
             return pos.present ? pct(pos.share) : '';
         case 'awareness':
-            return pos.present ? pct(effectiveAwareness(p, id)) : '';
+            // Both figures are listed under the name instead.
+            return '';
         case 'profit':
             return pos.present ? money(pos.profit) : '';
         // Every company's share is listed under the name instead.
@@ -108,7 +113,7 @@ function update() {
             if (top) color = top.color;
         } else if (pos.present) {
             if (game.mapMode === 'share') color = ramp(SEQUENTIAL, pos.share / 0.5);
-            else if (game.mapMode === 'awareness') color = ramp(SEQUENTIAL, effectiveAwareness(p, c.id));
+            else if (game.mapMode === 'awareness') color = ramp(SEQUENTIAL, effectiveReach(p, c.id));
             else if (game.mapMode === 'supply') {
                 const b = supplyBalance(c.id);
                 color = ramp(b < 0 ? LOSS : GAIN, Math.abs(b));
@@ -123,7 +128,13 @@ function update() {
                       .filter((k) => k.markets[c.id].share > 0)
                       .sort((a, b) => b.markets[c.id].share - a.markets[c.id].share)
                       .map((k) => ({ color: k.color, text: pct(k.markets[c.id].share) }))
-                : [];
+                : game.mapMode === 'awareness' && pos.present
+                  ? // Reach view: both halves of selling here, always on show under the name.
+                    [
+                        { color: KNOWN, text: `aware ${pct(effectiveAwareness(p, c.id))}` },
+                        { color: REACH, text: `reach ${pct(effectiveReach(p, c.id))}` }
+                    ]
+                  : [];
         labels[c.id] = {
             short: c.code,
             long: value ? `${c.code} ${value}` : c.code,
@@ -135,7 +146,32 @@ function update() {
     }
     renderer.setColors(colors);
     renderer.setLabels(labels);
+    flights();
 }
+
+/**
+ * What moves on the map. The company jet, carrying the company's mark and the CEO, flies from the home
+ * region to every region being entered for as long as the entry runs. Ships carry stock from the home
+ * region to every region it supplied last month: more stock, more ships.
+ */
+function flights() {
+    const p = game.player;
+    if (!renderer || !p) return;
+    const logo = { color: p.color, letter: initial(p.name) };
+    const label = p.ceo ? `CEO · ${p.ceo}` : 'CEO';
+    const jets: Flight[] = p.active
+        .filter((a) => a.defId === 'entry' && a.countryId)
+        .map((a) => ({ kind: 'jet', from: p.homeId, to: a.countryId!, logo, label }));
+    const ships: Flight[] = COUNTRIES.filter((c) => c.id !== p.homeId && p.markets[c.id].shipped > 0).map((c) => ({
+        kind: 'ship',
+        from: p.homeId,
+        to: c.id,
+        count: SHIP_LOADS.filter((n) => p.markets[c.id].shipped >= n).length
+    }));
+    renderer.setFlights([...jets, ...ships], game.speed > 0 && !game.blocked);
+}
+/** Phones shipped into a region in a month at which a first, second and third ship appears on its route. */
+const SHIP_LOADS = [1, 5000, 20000];
 
 function zoom(factor: number) {
     renderer?.zoomBy(factor);
@@ -150,11 +186,11 @@ const tipText = computed(() => {
     const p = game.player!;
     if (!pos?.present)
         return isPrimed(p, def.id)
-            ? `${def.name} — not entered. You sell nearby, so entry is cheaper and you start better known.`
+            ? `${def.name} — not entered. You sell nearby, so entry is cheaper and you start with some awareness.`
             : `${def.name} — not entered`;
     if (game.mapMode === 'supply')
         return `${def.name} — ${supplyText(def.id)}: ${Math.floor(pos.demand).toLocaleString('en-US')} wanted, ${pos.produced.toLocaleString('en-US')} made here, ${pos.shipped.toLocaleString('en-US')} shipped in, ${pos.units.toLocaleString('en-US')} sold`;
-    return `${def.name} — ${marketPhase(p, def.id)}: share ${pct(pos.share)}, awareness ${pct(effectiveAwareness(p, def.id))}, profit ${money(pos.profit)}/mo`;
+    return `${def.name} — ${marketPhase(p, def.id)}: share ${pct(pos.share)}, awareness ${pct(effectiveAwareness(p, def.id))}, reach ${pct(effectiveReach(p, def.id))}, profit ${money(pos.profit)}/mo`;
 });
 
 onMounted(async () => {
@@ -179,6 +215,7 @@ onBeforeUnmount(() => {
 });
 
 watch(() => [game.state, game.mapMode], update);
+watch(() => [game.speed, game.blocked], flights);
 watch(
     () => game.selectedCountryId,
     (id) => renderer?.setSelected(id)
@@ -206,7 +243,7 @@ watch(
             </div>
             <div class="legend">
                 <template v-if="game.mapMode === 'share' || game.mapMode === 'awareness'">
-                    <span>0%</span>
+                    <span>{{ game.mapMode === 'share' ? 'Share' : 'Reach' }} 0%</span>
                     <span
                         class="bar"
                         :style="{ background: `linear-gradient(90deg, ${SEQUENTIAL.map(hex).join(',')})` }"

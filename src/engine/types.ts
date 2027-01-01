@@ -138,6 +138,8 @@ export interface ActiveInitiative {
     cost: number;
     /** A consulting firm has been brought in to speed this up; it can be done once. */
     firm?: boolean;
+    /** The firm has spare capacity and is offering this much off its fee, for this many more months. */
+    pitch?: { discount: number; left: number };
 }
 
 export interface MonthFinancials {
@@ -219,10 +221,14 @@ export interface Company {
     shortMonths: Record<string, number>;
     /** Generations this company's phone is behind the newest one on sale from anyone else. */
     genBehind: number;
+    /** The month each memo subject was last raised, and each officer last wrote. Absent in older saves. */
+    memos?: Record<string, number>;
     /** Cases waiting for an answer on the Legal docket. */
     claims?: Claim[];
     /** Consulting-firm fees paid since the last month close. */
     firmFees?: number;
+    /** Months before each firm (by region and department) can take another job. */
+    firmRest?: Record<string, number>;
     /** Levels a new phone generation set back, by track: each can be re-fitted to the new model at a discount. */
     refit: Partial<Record<InitiativeEffect, number>>;
     /** The month a regulator last brought a case in each region: one region is not hit twice in quick succession. */
@@ -326,6 +332,8 @@ export interface CourtCase {
     amount: number;
     /** An ordinary case from the docket: its ruling goes to the news without stopping the game. */
     quiet?: boolean;
+    /** It was a major case: its ruling is a legal memo, not news. */
+    major?: boolean;
     /** Month closes until the ruling, and how long the case runs in all. */
     left: number;
     total: number;
@@ -336,6 +344,8 @@ export interface Claim {
     uid: number;
     kind: ScrutinyKind;
     countryId?: string;
+    /** A lawsuit against the whole company: the region it was filed in, for show only. */
+    venue?: string;
     title: string;
     text: string;
     /** What settling costs. */
@@ -346,6 +356,8 @@ export interface Claim {
     /** Month closes left to answer, and how long it was given. Unanswered, it is settled. */
     left: number;
     total: number;
+    /** A case big enough to take a real bite out of the cash. */
+    major?: boolean;
 }
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -378,12 +390,28 @@ export interface AdvisorWarning {
     action: string;
 }
 
+/** Where a piece of news comes from: the board, talk inside the company, the outside world, or the lawyers. */
+export type NewsCat = 'board' | 'memo' | 'gossip' | 'external' | 'legal';
+
+/** The screen a memo's button opens. */
+export interface MemoLink {
+    panel: Dept | 'finance' | 'budget' | 'report' | 'projects' | 'news';
+    region?: string;
+    tile?: string;
+    label: string;
+}
+
 export interface GameEvent {
     month: number;
     kind: 'info' | 'good' | 'bad' | 'rival';
+    /** Absent in older saves: see newsCat. */
+    cat?: NewsCat;
     title: string;
     text: string;
     countryId?: string;
+    /** An internal memo: who wrote it, and the screen that deals with it. */
+    from?: string;
+    go?: MemoLink;
 }
 
 export interface HistoryPoint {

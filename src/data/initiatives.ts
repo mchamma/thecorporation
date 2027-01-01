@@ -160,7 +160,7 @@ export const INITIATIVES: InitiativeDef[] = [
         'product',
         'Generations',
         'Next generation',
-        'Replace the ageing phone with a successor: higher appeal and a fresh lifecycle. Half of the old stock is written off at launch.',
+        'Replace the aging phone with a successor: higher appeal and a fresh lifecycle. Half of the old stock is written off at launch.',
         1_200_000,
         [['Generation 2'], ['Generation 3'], ['Generation 4']],
         true
@@ -257,9 +257,9 @@ export const INITIATIVES: InitiativeDef[] = [
         [
             [
                 'Compliance office',
-                'Unlocks expansion into new regions that are not regulated, and market entry costs 15% less.'
+                'Unlocks expansion into the regions next door to home, and market entry costs 15% less.'
             ],
-            ['Regulatory licences', 'Unlocks the regulated regions: Asia and Africa.'],
+            ['Regulatory licences', 'Unlocks the regions further from home.'],
             ['Global certification', 'Market entry takes one month less.']
         ]
     ),

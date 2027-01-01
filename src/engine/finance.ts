@@ -164,6 +164,7 @@ export function shortageFactor(state: GameState, company: Company, regionId: str
 export function regionUnitCost(state: GameState, company: Company, regionId: string): number {
     return Math.round(
         company.unitCost *
+            RULES.playerUnitCost *
             costIndex(regionId) *
             localCostFactor(company, regionId) *
             shortageFactor(state, company, regionId) *

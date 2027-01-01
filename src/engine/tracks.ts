@@ -1,4 +1,4 @@
-import { COUNTRIES, COUNTRY_BY_ID, REGULATED_IDS } from '../data/countries';
+import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { boost } from './officers';
 import { COMBOS, INITIATIVE_BY_ID, type ComboDef } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
@@ -81,8 +81,9 @@ export function isLarge(country: CountryDef): boolean {
     return country.marketSize >= RULES.largeFrom;
 }
 
-export function isRegulated(countryId: string): boolean {
-    return REGULATED_IDS.has(countryId);
+/** Compliance a company needs at home to enter a region: level 1 for one next door to home, level 2 for one further away. */
+export function entryComplianceNeed(company: Company, countryId: string): number {
+    return COUNTRY_BY_ID[company.homeId].neighbours.includes(countryId) ? 1 : 2;
 }
 
 /** A combo holds in one region when every track it needs is at the level there; without a region, when it holds anywhere. */
@@ -171,9 +172,9 @@ export function loyaltyMult(company: Company, monthsPresent: number): number {
  * How much the phone ages in a month. A platform-minded CTO slows it throughout; the operating system
  * slows it once the phone is past its peak, so it does not hold back a new phone's first months.
  */
-export function ageingRate(company: Company): number {
-    const os = company.product.ageMonths >= T.osAgeingFrom ? 1 - T.osAgeing * lvl(company, 'os') : 1;
-    const design = 1 - T.designAgeing * lvl(company, 'design');
+export function agingRate(company: Company): number {
+    const os = company.product.ageMonths >= T.osAgingFrom ? 1 - T.osAging * lvl(company, 'os') : 1;
+    const design = 1 - T.designAging * lvl(company, 'design');
     return (1 - boost(company, 'platform')) * os * design;
 }
 

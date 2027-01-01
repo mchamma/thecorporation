@@ -186,6 +186,7 @@ export function payDividend(state: GameState, p: Company, amount: number): strin
     state.log.push({
         month: state.month,
         kind: 'good',
+        cat: 'board',
         title: 'Dividend paid',
         text: `$${(amount / 1e6).toFixed(2)}M went to shareholders ($${(amount / state.stock.shares).toFixed(2)} a share). The board approves.`
     });

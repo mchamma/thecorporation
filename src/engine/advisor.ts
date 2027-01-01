@@ -69,7 +69,7 @@ const CHECKS: Check[] = [
     },
     {
         kind: 'maturity',
-        label: 'Your phone is ageing',
+        label: 'Your phone is aging',
         panel: 'product',
         patience: 1,
         ignored: (_s, p) => p.product.ageMonths >= A.productAge && !building(p, 'nextgen'),
@@ -108,23 +108,20 @@ export function openProblems(state: GameState) {
             months,
             warned,
             patience: c.patience,
-            /** Months until the board steps in, or null if it already has or has no warnings left. */
-            left:
-                warned || adv.fired.length >= A.maxWarnings
-                    ? null
-                    : Math.max(1, c.patience - months, A.quietMonths - state.month)
+            /** Months until the board steps in, or null if it already has. */
+            left: warned ? null : Math.max(1, c.patience - months, A.quietMonths - state.month)
         };
     });
 }
 
 /**
  * The board steps in when a problem has been ignored for a long time. Each kind of warning is
- * given once, and there are at most a few per game, so a warning is worth stopping for.
+ * given once, so a warning is worth stopping for.
  */
 export function checkAdvisor(state: GameState, p: Company, events: GameEvent[]): void {
     const adv = state.advisor;
     for (const c of CHECKS) adv.streaks[c.kind] = c.ignored(state, p) ? (adv.streaks[c.kind] ?? 0) + 1 : 0;
-    if (state.month < A.quietMonths || adv.fired.length >= A.maxWarnings || state.warning || state.pending) return;
+    if (state.month < A.quietMonths || state.warning || state.pending) return;
 
     const due = CHECKS.find((c) => !adv.fired.includes(c.kind) && (adv.streaks[c.kind] ?? 0) >= c.patience);
     if (!due) return;

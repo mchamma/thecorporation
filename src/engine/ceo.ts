@@ -104,6 +104,7 @@ export function act(state: GameState, p: Company, id: string): string | null {
     state.log.push({
         month: state.month,
         kind: 'good',
+        cat: 'gossip',
         title: `${p.ceo ?? 'The CEO'}: ${a.name.toLowerCase()}`,
         text: `${actionEffect(l)}.`
     });

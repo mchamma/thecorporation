@@ -2,6 +2,8 @@ import { COUNTRIES, COUNTRY_BY_ID } from '../data/countries';
 import { PLAYER_COLOR, RIVALS, RULES } from '../industries/consumer-electronics';
 import { moveFunds, seedFunds, validShares, validStartFunds, zeroBudgets } from './budget';
 import { checkAdvisor } from './advisor';
+import { writeMemos } from './memos';
+import { isMemo, newsCat, tagNews } from './news';
 import { act, progressLessons, study } from './ceo';
 import { runCompetitors } from './competition';
 import { updateBoard } from './board';
@@ -12,9 +14,18 @@ import { setShifts, syncCapacity } from './factory';
 import { allocateDemand, emptyPosition, growMarkets, marketPrice, refreshPrices } from './market';
 import { evaluateOutcome, getPlayer, globalShare } from './scoring';
 import { hireOfficer, openShortlists, setOfficerPay, updateOfficers } from './officers';
-import { ageingRate } from './tracks';
+import { agingRate } from './tracks';
 import { answerClaim, updateCases, updateScrutiny } from './scrutiny';
-import { hire, layOff, openTeams, progressTraining, train, updateSalesAvg, updateSupport } from './staff';
+import {
+    hire,
+    layOff,
+    openFinanceTeam,
+    openTeams,
+    progressTraining,
+    train,
+    updateSalesAvg,
+    updateSupport
+} from './staff';
 import { launchIpo, payDividend, raiseEquity, updateStock } from './stock';
 import type { CommandResult, Company, Difficulty, GameCommand, GameEvent, GameState, TickResult } from './types';
 
@@ -107,6 +118,7 @@ export function createGame(opts: {
     const companies = [
         makeCompany('player', opts.name?.trim() || 'Your Corporation', PLAYER_COLOR, true, homeId, RULES.startAppeal)
     ];
+    companies[0].cash = RULES.playerCash[opts.difficulty ?? 'normal'] ?? RULES.startCash;
     if (opts.hq) companies[0].hq = opts.hq;
     const ceo = opts.ceo?.trim();
     if (ceo) companies[0].ceo = ceo;
@@ -146,7 +158,7 @@ export function createGame(opts: {
                 month: 0,
                 kind: 'info',
                 title: 'Day one',
-                text: `${ceo ? `Welcome, ${ceo}. ` : ''}You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(RULES.startCash / 1e6).toFixed(0)}M to change that. Start by hiring the chief officers who will run your departments.`,
+                text: `${ceo ? `Welcome, ${ceo}. ` : ''}You are CEO. ${opts.hq ? `From your headquarters in ${opts.hq}, your` : 'Your'} first phone is ready to sell in ${COUNTRY_BY_ID[homeId].name}, but nobody has heard of it yet. You have $${(companies[0].cash / 1e6).toFixed(0)}M to change that. Start by hiring the chief officers who will run your departments.`,
                 countryId: homeId
             }
         ],
@@ -193,7 +205,8 @@ function applyTo(state: GameState, cmd: GameCommand): string | null {
         }
         case 'setTransfer': {
             const pos = player.markets[cmd.countryId];
-            if (!pos || !pos.present) return 'Not operating in this market';
+            // It can be settled before the region is entered, as part of planning the entry.
+            if (!pos) return 'No such market';
             if (cmd.countryId === player.homeId) return 'The home region ships out, not in';
             pos.transfer = !!cmd.on;
             return null;
@@ -262,6 +275,7 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     const state = structuredClone(input);
     const events: GameEvent[] = [];
     const player = getPlayer(state);
+    openFinanceTeam(player);
 
     // 1. Player commands. An unanswered decision defaults to its cautious last option.
     for (const cmd of commands) applyTo(state, cmd);
@@ -277,8 +291,11 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
     progressInitiatives(state, events);
     progressTraining(state, events);
     progressLessons(state, getPlayer(state), events);
+    // A firm pitching for work is news from outside; the rest is the company's own doing.
+    for (const e of events) if (/has time to spare/.test(e.title)) e.cat = 'external';
+    tagNews(events, 0, 'gossip');
 
-    // 3. Product ageing, organic market growth and expiring modifiers.
+    // 3. Product aging, organic market growth and expiring modifiers.
     state.modifiers = state.modifiers.filter((m) => m.until >= state.month);
     for (const c of state.companies) {
         // How far each phone trails the newest one anyone else sells.
@@ -288,18 +305,21 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
         );
         c.genBehind = Math.max(0, newest - c.product.generation);
         // A platform-minded CTO keeps the phone fresh for longer.
-        c.product.ageMonths += ageingRate(c);
+        c.product.ageMonths += agingRate(c);
         if (!c.bankrupt) growMarkets(c, c.isPlayer ? undefined : player);
     }
 
     // Regulators, law firms and auditors react to how big and exposed the player has become.
+    let mark = events.length;
     updateCases(state, player, events);
     updateScrutiny(state, player, events);
+    tagNews(events, mark, 'legal');
 
     // 4. Demand and allocation among competitors.
     allocateDemand(state);
 
     // 5-7. Capacity-limited sales, P&L, collections, debt and cash.
+    mark = events.length;
     for (const c of state.companies) {
         if (c.bankrupt) continue;
         closeMonth(state, c, events);
@@ -315,13 +335,21 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
         }
     }
 
+    // Money matters come from the board's side of the house.
+    tagNews(events, mark, 'board');
+
     // 8. Events, KPIs and outcome.
+    mark = events.length;
     rollEvent(state, player, events);
+    tagNews(events, mark, 'external');
+    mark = events.length;
     // Chief officers: loyalty moves, and one of them may want to talk.
     updateOfficers(state, player, events);
     // Teams too small for what they have built are warned, then start losing levels.
     updateSalesAvg(player);
     updateSupport(state, player, events);
+
+    tagNews(events, mark, 'gossip');
 
     updateStock(state, player);
     state.history.push({
@@ -348,11 +376,17 @@ export function tick(input: GameState, commands: GameCommand[] = []): TickResult
             })
         )
     });
+    mark = events.length;
     evaluateOutcome(state);
     if (state.status === 'playing') updateBoard(state, player, events);
     if (state.status === 'playing') checkAdvisor(state, player, events);
+    tagNews(events, mark, 'board');
+    // The chief officers put their advice in writing.
+    if (state.status === 'playing') writeMemos(state, player, events);
 
     state.log.push(...events);
+    // Old memos are cleared away; the news stays as the record of what happened.
+    state.log = state.log.filter((e) => !isMemo(newsCat(e)) || state.month - e.month <= RULES.memo.expireMonths);
     if (state.log.length > MAX_LOG) state.log = state.log.slice(-MAX_LOG);
     return { state, events };
 }

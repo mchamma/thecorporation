@@ -4,6 +4,7 @@ import { Application, Container, Graphics, Text } from 'pixi.js';
 import { feature, merge } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import topology from 'world-atlas/countries-110m.json';
+import { PORTS } from '../data/ports';
 import { regionOfCountry } from '../data/regionMap';
 
 const WORLD_W = 2000;
@@ -30,6 +31,56 @@ export interface CountryLabel {
     shares?: { color: number; text: string }[];
     /** The company's mark before the name: its initial on a badge in its colour. Marks its headquarters. */
     logo?: { color: number; letter: string };
+}
+
+/** Something travelling from one region's centre to another's: the company jet, or ships carrying stock. */
+export interface Flight {
+    kind: 'jet' | 'ship';
+    from: string;
+    to: string;
+    /** Ships only: how many are on the route at once (more stock, more ships). */
+    count?: number;
+    /** The jet only: the company's mark and a caption carried above it. */
+    logo?: { color: number; letter: string };
+    label?: string;
+}
+
+/** One trip takes this long in real time; the jet then waits before setting off again. Ships never stop. */
+const TRIP_MS = { jet: 5200, ship: 16000 };
+const JET_WAIT_MS = 1400;
+const SEA = 0x7fd1ff;
+
+/** The company jet, nose to the right, about 22 screen pixels long. */
+function drawJet(): Graphics {
+    return new Graphics()
+        .poly(
+            [
+                11, 0, 6, -1.6, 1, -1.8, -4, -9, -7, -9, -4.5, -1.8, -9, -1.6, -11, -5, -12.5, -5, -11.5, 0, -12.5, 5,
+                -11, 5, -9, 1.6, -4.5, 1.8, -7, 9, -4, 9, 1, 1.8, 6, 1.6
+            ],
+            true
+        )
+        .fill(0xffffff)
+        .stroke({ width: 1.2, color: 0x0b1118, join: 'round' });
+}
+
+/** A container ship seen from the side, bow to the right, about 20 screen pixels long. */
+function drawShip(): Graphics {
+    return (
+        new Graphics()
+            // Hull
+            .poly([-10, 0, 10, 0, 7.5, 4.5, -8.5, 4.5], true)
+            .fill(0xdfe7ee)
+            .stroke({ width: 1.2, color: 0x0b1118, join: 'round' })
+            // Containers and the bridge at the stern
+            .rect(-3.5, -3.5, 4, 3.5)
+            .fill(0xf5a623)
+            .rect(1, -3.5, 4, 3.5)
+            .fill(SEA)
+            .rect(-8.5, -5.5, 3.5, 5.5)
+            .fill(0xffffff)
+            .stroke({ width: 1, color: 0x0b1118, join: 'round' })
+    );
 }
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -60,6 +111,24 @@ export class WorldMapRenderer {
     private world = new Container();
     private selection = new Graphics();
     private labelLayer = new Container();
+    /** Routes for the jet and for ships: a dotted arc each, and whatever is travelling on top. */
+    private routeLayer = new Graphics();
+    private jetLayer = new Container();
+    private centers = new Map<string, [number, number]>();
+    private flights: {
+        key: string;
+        kind: Flight['kind'];
+        from: string;
+        to: string;
+        /** Where this one is on its lap, in milliseconds. */
+        t: number;
+        /** Moves along the route; the body inside it turns to face the way it is going. */
+        node: Container;
+        body: Graphics;
+    }[] = [];
+    private flying = true;
+    /** The ports each sea lane runs between, worked out once. */
+    private lanes = new Map<string, [number, number][]>();
     private fills = new Map<string, Graphics>();
     private labels = new Map<string, Text>();
     private labelData = new Map<string, CountryLabel>();
@@ -135,7 +204,8 @@ export class WorldMapRenderer {
         );
 
         this.buildGeometry(new Set(playableIds));
-        this.world.addChild(this.selection, this.labelLayer);
+        this.world.addChild(this.selection, this.routeLayer, this.labelLayer, this.jetLayer);
+        this.app.ticker.add((ticker) => this.fly(ticker.deltaMS));
         this.app.stage.addChild(this.world);
 
         this.bindInput(callbacks);
@@ -217,6 +287,7 @@ export class WorldMapRenderer {
 
             if (playable.has(id) && largest) {
                 const [cx, cy] = path.centroid(largest);
+                this.centers.set(id, [cx, cy]);
                 const label = new Text({
                     text: '',
                     style: {
@@ -308,6 +379,146 @@ export class WorldMapRenderer {
         }
     }
 
+    /**
+     * What is travelling, and whether time is running. Anything still wanted stays where it is on its
+     * route; anything no longer wanted is removed.
+     */
+    setFlights(routes: Flight[], moving: boolean): void {
+        if (!this.ready) return;
+        this.flying = moving;
+        const wanted = routes
+            .filter((r) => this.centers.has(r.from) && this.centers.has(r.to) && r.from !== r.to)
+            .flatMap((r) => {
+                const n = r.kind === 'ship' ? Math.max(1, r.count ?? 1) : 1;
+                return Array.from({ length: n }, (_, i) => ({
+                    ...r,
+                    key: `${r.kind}:${r.from}>${r.to}#${i}/${n}:${r.label ?? ''}:${r.logo?.letter ?? ''}${r.logo?.color ?? ''}`,
+                    // Ships on one route are spread along it.
+                    start: (TRIP_MS[r.kind] * i) / n
+                }));
+            });
+        const keys = new Set(wanted.map((r) => r.key));
+        for (const f of this.flights.filter((x) => !keys.has(x.key))) f.node.destroy({ children: true });
+        this.flights = this.flights.filter((x) => keys.has(x.key));
+        for (const r of wanted) {
+            if (this.flights.some((x) => x.key === r.key)) continue;
+            const node = new Container();
+            const body = r.kind === 'jet' ? drawJet() : drawShip();
+            node.addChild(body);
+            if (r.kind === 'jet' && (r.label || r.logo)) node.addChild(this.drawTag(r.logo, r.label));
+            this.jetLayer.addChild(node);
+            this.flights.push({ key: r.key, kind: r.kind, from: r.from, to: r.to, t: r.start, node, body });
+        }
+        this.drawRoutes();
+        this.fly(0);
+    }
+
+    /** The caption carried above the jet: the company's mark and who is on board. It does not turn with the jet. */
+    private drawTag(logo: Flight['logo'], label = ''): Container {
+        const tag = new Container();
+        const text = new Text({
+            text: label,
+            style: {
+                fontFamily: FONT,
+                fontSize: 11,
+                fontWeight: '700',
+                fill: 0xffffff,
+                stroke: { color: 0x0b1118, width: 3, join: 'round' }
+            },
+            resolution: 2
+        });
+        text.anchor.set(0, 0.5);
+        const mark = new Container();
+        if (logo) {
+            drawLogo(mark, logo.color, logo.letter);
+            mark.scale.set(0.78);
+        }
+        const markWidth = logo ? LOGO * 0.78 + 4 : 0;
+        const width = markWidth + text.width;
+        mark.x = -width / 2 + (LOGO * 0.78) / 2;
+        text.x = -width / 2 + markWidth;
+        tag.addChild(mark, text);
+        tag.y = -24;
+        return tag;
+    }
+
+    /** Where a sea lane starts and ends: the two regions' ports that lie closest to each other. */
+    private seaLane(from: string, to: string): [number, number][] {
+        const key = `${from}>${to}`;
+        const known = this.lanes.get(key);
+        if (known) return known;
+        const ports = (id: string): [number, number][] => {
+            const list = (PORTS[id] ?? []).map((p) => this.projection(p)).filter((p): p is [number, number] => !!p);
+            return list.length ? list : [this.centers.get(id)!];
+        };
+        let best: [number, number][] = [];
+        let shortest = Infinity;
+        for (const a of ports(from))
+            for (const b of ports(to)) {
+                const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+                if (d < shortest) [shortest, best] = [d, [a, b]];
+            }
+        this.lanes.set(key, best);
+        return best;
+    }
+
+    /**
+     * A point on a route and the way it is heading there. The jet's arc bows toward the top of the map;
+     * the sea lane bows the other way, so the two never sit on top of each other.
+     */
+    private along(kind: Flight['kind'], from: string, to: string, t: number): { x: number; y: number; angle: number } {
+        const [[ax, ay], [bx, by]] =
+            kind === 'ship' ? this.seaLane(from, to) : [this.centers.get(from)!, this.centers.get(to)!];
+        const bow = Math.hypot(bx - ax, by - ay) * (kind === 'jet' ? 0.22 : -0.16);
+        const cx = (ax + bx) / 2;
+        const cy = (ay + by) / 2 - bow;
+        const u = 1 - t;
+        return {
+            x: u * u * ax + 2 * u * t * cx + t * t * bx,
+            y: u * u * ay + 2 * u * t * cy + t * t * by,
+            angle: Math.atan2(2 * u * (cy - ay) + 2 * t * (by - cy), 2 * u * (cx - ax) + 2 * t * (bx - cx))
+        };
+    }
+
+    /** The dotted routes, redrawn when they or the zoom change so the dots keep their size on screen. */
+    private drawRoutes(): void {
+        this.routeLayer.clear();
+        const r = 1.4 / this.world.scale.x;
+        const drawn = new Set<string>();
+        for (const f of this.flights) {
+            const route = `${f.kind}:${f.from}>${f.to}`;
+            if (drawn.has(route)) continue;
+            drawn.add(route);
+            for (let i = 1; i < 28; i++) {
+                const p = this.along(f.kind, f.from, f.to, i / 28);
+                this.routeLayer
+                    .circle(p.x, p.y, r)
+                    .fill({ color: f.kind === 'jet' ? 0xffffff : SEA, alpha: f.kind === 'jet' ? 0.45 : 0.3 });
+            }
+        }
+    }
+
+    /** Each frame: move everything along its route. Real time, so it reads the same at any game speed. */
+    private fly(ms: number): void {
+        if (!this.flights.length) return;
+        const inverse = 1 / this.world.scale.x;
+        for (const f of this.flights) {
+            const trip = TRIP_MS[f.kind];
+            const lap = trip + (f.kind === 'jet' ? JET_WAIT_MS : 0);
+            if (this.flying) f.t = (f.t + ms) % lap;
+            const t = Math.min(1, f.t / trip);
+            // The jet eases out of one airport and into the next; a ship keeps a steady pace.
+            const p = this.along(f.kind, f.from, f.to, f.kind === 'jet' ? t * t * (3 - 2 * t) : t);
+            f.node.position.set(p.x, p.y);
+            f.node.scale.set(inverse);
+            if (f.kind === 'jet') f.body.rotation = p.angle;
+            // A ship stays upright and simply faces the way it is sailing.
+            else f.body.scale.x = Math.cos(p.angle) < 0 ? -1 : 1;
+            // Fades in on leaving and out on arriving; the jet is gone while it waits to set off again.
+            f.node.alpha = f.t >= trip ? 0 : Math.min(1, t * 8, (1 - t) * 8);
+        }
+    }
+
     /** A dark pill under the label with a dot in each company's colour and its figure. */
     private drawChips(box: Container, shares: { color: number; text: string }[]): void {
         for (const old of box.removeChildren()) old.destroy();
@@ -372,6 +583,7 @@ export class WorldMapRenderer {
         this.world.position.set(clampAxis(this.world.x, w, WORLD_W * s), clampAxis(this.world.y, h, WORLD_H * s));
         this.drawSelection();
         this.refreshLabels();
+        this.drawRoutes();
     }
 
     private zoomAt(x: number, y: number, factor: number): void {

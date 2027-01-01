@@ -29,12 +29,18 @@ export interface PeriodReport {
 }
 
 /** Sums history[from..to) for the company at `who` in the share list. */
-export function summarise(history: HistoryPoint[], from: number, to: number, who: number): PeriodSummary {
+export function summarise(
+    history: HistoryPoint[],
+    from: number,
+    to: number,
+    who: number,
+    startCash = RULES.startCash
+): PeriodSummary {
     const rows = history.slice(from, to);
     const sum = (pick: (h: HistoryPoint) => number) => rows.reduce((total, h) => total + pick(h), 0);
     const before = from > 0 ? history[from - 1] : null;
     const last = rows[rows.length - 1];
-    const cashEnd = last?.cash ?? RULES.startCash;
+    const cashEnd = last?.cash ?? startCash;
     const shareEnd = last?.shares[who] ?? 0;
     return {
         months: rows.length,
@@ -43,7 +49,7 @@ export function summarise(history: HistoryPoint[], from: number, to: number, who
         profit: sum((h) => h.profit),
         units: sum((h) => h.units),
         cashEnd,
-        cashChange: cashEnd - (before?.cash ?? RULES.startCash),
+        cashChange: cashEnd - (before?.cash ?? startCash),
         shareEnd,
         shareChange: shareEnd - (before?.shares[who] ?? 0),
         priceEnd: last?.price ?? RULES.stock.startPrice
@@ -59,13 +65,18 @@ function periodLabel(index: number, length: 3 | 12): string {
  * The last completed quarter (length 3) or fiscal year (length 12) and the one before it.
  * The fiscal year is the calendar year. Until the first period closes, it reports that period so far.
  */
-export function periodReport(history: HistoryPoint[], length: 3 | 12, who: number): PeriodReport {
+export function periodReport(
+    history: HistoryPoint[],
+    length: 3 | 12,
+    who: number,
+    startCash = RULES.startCash
+): PeriodReport {
     const closed = Math.floor(history.length / length);
     if (closed === 0) {
         return {
             label: periodLabel(0, length),
             complete: false,
-            current: summarise(history, 0, history.length, who),
+            current: summarise(history, 0, history.length, who, startCash),
             previous: null,
             previousLabel: ''
         };
@@ -74,8 +85,8 @@ export function periodReport(history: HistoryPoint[], length: 3 | 12, who: numbe
     return {
         label: periodLabel(closed - 1, length),
         complete: true,
-        current: summarise(history, from, from + length, who),
-        previous: closed > 1 ? summarise(history, from - length, from, who) : null,
+        current: summarise(history, from, from + length, who, startCash),
+        previous: closed > 1 ? summarise(history, from - length, from, who, startCash) : null,
         previousLabel: closed > 1 ? periodLabel(closed - 2, length) : ''
     };
 }

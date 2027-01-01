@@ -3,18 +3,11 @@ import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { COUNTRY_BY_ID } from '../data/countries';
 import { COMBOS, DEPTS, FUNDS, INITIATIVE_BY_ID, LEVEL_ICONS, TRACK_ICONS, TRACKS } from '../data/initiatives';
 import { factoryWorkers, lineOutput, lineSlots, regionCapacity, shiftBlocker, shiftWages } from '../engine/factory';
-import {
-    creditLimit,
-    loanOffer,
-    regionUnitCost,
-    termLimit,
-    termRate,
-    termPayment,
-    termLoanBlocker
-} from '../engine/finance';
+import { creditLimit, regionUnitCost, termLimit, termRate, termPayment, termLoanBlocker } from '../engine/finance';
 import {
     actionPlan,
     firmBlocker,
+    firmBusy,
     firmName,
     firmOffer,
     initiativeBlocker,
@@ -58,6 +51,8 @@ import {
     teamProjects,
     crewFor,
     crewOn,
+    financeTeam,
+    onLoan,
     consultantCost,
     consultants,
     levelCount,
@@ -80,7 +75,7 @@ import {
     isWealthy,
     lvlAvg,
     scrutinyBand,
-    ageingRate,
+    agingRate,
     awarenessSpeedMult,
     loyaltyMult,
     reachSpeedMult,
@@ -134,6 +129,8 @@ interface Lane {
 interface Action {
     /** Name of the person the button is about, for their portrait. */
     avatar?: string;
+    /** A small title over the label, saying what kind of thing the button is about. */
+    over?: string;
     label: string;
     sub?: string;
     primary?: boolean;
@@ -198,6 +195,8 @@ interface Inspector {
         have: number;
         upkeep: number;
         building: number;
+        /** People lent to markets that are opening. */
+        loan: number;
         free: number;
         /** Where upkeep is heading as sales grow, if it is more than today. */
         ahead: number;
@@ -249,7 +248,7 @@ function waiting(regionId: string): number {
 const where = computed(() => (region.value === HQ ? undefined : region.value));
 const here = computed(() => where.value ?? p.value.homeId);
 const regionName = computed(() => (where.value ? COUNTRY_BY_ID[where.value].name : 'Company-wide'));
-const team = computed(() => teamKey(props.dept, region.value));
+const team = computed(() => (props.finance ? financeTeam(p.value) : teamKey(props.dept, region.value)));
 /** The home region's screen also carries what is run for the whole company. */
 const atHome = computed(() => region.value === p.value.homeId);
 /** The region selected on the map, when the company does not sell there: this screen cannot be about it. */
@@ -354,14 +353,17 @@ function partStatus(key: PartKey): { icon: string; state: TileState; badge: stri
     };
 }
 
-const FINANCE_LANES = ['budgets', 'audit', 'treasury', 'termloan', 'equity'];
+// Finance's own tiles. Team is not listed: Legal and Finance each show their own.
+const FINANCE_LANES = ['budgets', 'audit', 'financing'];
 const lanes = computed<Lane[]>(() => {
     // Until the chief is hired the department has nothing to offer: only the seat shows. Legal's
     // docket stays, because a case still has to be answered.
     if (!chief.value) return allLanes.value.filter((l) => l.key === 'officer' || l.key === 'docket');
     if (props.dept === 'governance')
         return allLanes.value.filter((l) =>
-            props.finance ? l.key === 'officer' || FINANCE_LANES.includes(l.key) : !FINANCE_LANES.includes(l.key)
+            props.finance
+                ? l.key === 'officer' || l.key === 'team' || FINANCE_LANES.includes(l.key)
+                : !FINANCE_LANES.includes(l.key)
         );
     return allLanes.value;
 });
@@ -486,9 +488,9 @@ const allLanes = computed<Lane[]>(() => {
     if (props.dept === 'governance' && atHome.value) {
         const owedLong = termDebt(p.value);
         single('budgets', 'Budgets', 'Budgets', '🧮', '');
-        single('treasury', 'Credit line', 'Short-term financing', '💳', p.value.debt > 0 ? money(p.value.debt) : '');
-        single('termloan', 'Term loans', 'Long-term debt', '🏦', owedLong > 0 ? money(owedLong) : '');
-        single('equity', 'Sell shares', 'Equity', '📈', '');
+        // One icon for raising money: the credit line, term loans and selling shares are chosen in the inspector.
+        const owed = p.value.debt + owedLong;
+        single('financing', 'Financing', 'Financing', '💰', owed > 0 ? money(owed) : '');
     }
 
     const size = teamSize(p.value, team.value);
@@ -527,9 +529,14 @@ const groups = computed(() => {
 const cover = computed(() => consultants(p.value, team.value));
 const selected = ref('');
 /** Why the last tap could not be carried out, shown in the inspector. */
+// Declared before the watcher below, which runs at once and may open a tile.
+/** The level of a track the player chose to look at; -1 shows the one they are on. */
+const level_ = ref(-1);
+/** The sub-action of a main action the player chose to look at; empty shows the one under way, or the first. */
+const part_ = ref('');
 const note = ref('');
-/** The factory or line the player has asked to build and is now choosing how to pay for. */
-const paying = ref<'' | 'factory' | 'line'>('');
+/** The player asked for another factory while the ones here are half empty, and is being asked if they are sure. */
+const doubting = ref(false);
 watch(
     () => [props.dept, region.value, props.finance],
     () => {
@@ -537,9 +544,9 @@ watch(
         selected.value = chief.value ? game.focus : 'officer';
         if (!chief.value && game.focus) pick(game.focus);
         // The next-gen screen opens on the generation you can build next.
-        if (props.finance && chief.value && !game.focus) selected.value = 'treasury';
+        if (props.finance && chief.value && !game.focus) selected.value = 'financing';
         note.value = '';
-        paying.value = '';
+        doubting.value = false;
     },
     { immediate: true }
 );
@@ -550,10 +557,6 @@ watch(
         if (tile) selected.value = tile;
     }
 );
-/** The level of a track the player chose to look at; -1 shows the one they are on. */
-const level_ = ref(-1);
-/** The sub-action of a main action the player chose to look at; empty shows the one under way, or the first. */
-const part_ = ref('');
 /**
  * Everything this department has running, in any region, for the strip in the title bar: what it is,
  * where, and how long is left. Tapping one opens it, switching region if it is somewhere else.
@@ -573,8 +576,15 @@ const projects = computed(() =>
             return {
                 uid: a.uid,
                 icon: TRACK_ICONS[a.defId] ?? '•',
-                name: def.name,
-                sub: place + (Number.isFinite(eta) ? `${eta} mo` : 'stalled'),
+                // Audit's levels are things in their own right: show the one being built.
+                name:
+                    a.defId === 'audit'
+                        ? (def.levels?.[timesCompleted(p.value, a.defId, a.countryId)]?.name ?? def.name)
+                        : def.name,
+                sub:
+                    place +
+                    (Number.isFinite(eta) ? `${eta} mo` : 'stalled') +
+                    (a.pitch ? ` · 🏷 −${pct(a.pitch.discount)}` : ''),
                 done: 1 - a.work / a.total,
                 stalled: !Number.isFinite(eta),
                 // Entering a market is run from the map, not from this screen.
@@ -602,7 +612,7 @@ function pick(key: string) {
     const shown = lanes.value.some((l) => l.tiles.some((t) => t.key === key));
     selected.value = shown || chief.value ? key : 'officer';
     note.value = '';
-    paying.value = '';
+    doubting.value = false;
 }
 
 // --- The inspector ---
@@ -668,7 +678,7 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
     if (defId === 'nextgen')
         out.facts.push(`A recall is ${RC.launchMult} times likelier in the ${RC.launchMonths} months after a launch`);
     if ((N.tracks as readonly string[]).includes(defId))
-        out.facts.push(`Built for the current phone: drops ${N.levelsLost} level when a new generation launches`);
+        out.facts.push('Built for the current phone: starts again from zero when a new generation launches');
     else if (defId === 'ecosystem' || defId === 'os') out.facts.push('Carries over to every new generation');
     else if (defId === 'nextgen') {
         const back = modelSetbacks(p.value);
@@ -707,31 +717,8 @@ function inspectTrack(defId: InitiativeEffect, index: number): Inspector {
         out.why = initiativeBlocker(p.value, defId, w) ?? '';
         const buy = () => cmd({ type: 'startInitiative', defId, countryId: w });
         out.actions.push({ label: 'Buy', primary: true, disabled: !!out.why || !playing.value, run: buy });
-        offerLoan(out, initiativeCost(p.value, defId, w), 'buy', buy);
     }
     return out;
-}
-
-/**
- * When cash is the only thing in the way of a purchase, offer to borrow the difference: the button
- * says how much, at what rate and what it adds to the monthly interest, then borrows and buys.
- */
-function offerLoan(out: Inspector, cost: number, verb: string, purchase: () => unknown) {
-    if (out.why !== 'Not enough cash' || !playing.value) return;
-    const offer = loanOffer(p.value, game.state!.month, cost);
-    if (offer.refused) {
-        out.why = `Not enough cash. ${offer.refused}.`;
-        return;
-    }
-    out.why = `Not enough cash: you are ${money(cost - p.value.cash)} short. You can borrow it.`;
-    out.actions.push({
-        label: `Borrow ${money(offer.amount)} and ${verb}`,
-        sub: `${pct(offer.rate, 1)} a year · ${money(offer.monthly)}/mo interest`,
-        primary: true,
-        run: () => {
-            if (cmd({ type: 'loan', amount: offer.amount })) purchase();
-        }
-    });
 }
 
 /** The plant as a main action: a picture of it, with factories, lines and shifts as the things to work on. */
@@ -740,7 +727,7 @@ function inspectPlant(): Inspector {
     const m = p.value.markets[w];
     const part = part_.value;
     let out: Inspector;
-    if (part === 'factory' || part === 'line') out = paying.value === part ? inspectPayment(part) : inspectBuild(part);
+    if (part === 'factory' || part === 'line') out = inspectBuild(part);
     else if (part === 'shifts') out = inspectShifts();
     else {
         out = blank(TRACK_ICONS.factory ?? '🏭', 'Operations');
@@ -752,7 +739,7 @@ function inspectPlant(): Inspector {
     const open = (key: string) => {
         part_.value = key;
         level_.value = -1;
-        paying.value = '';
+        doubting.value = false;
     };
     const build = (id: 'factory' | 'line'): Pick => {
         const a = p.value.active.find((x) => x.defId === id && x.countryId === w);
@@ -767,7 +754,7 @@ function inspectPlant(): Inspector {
         };
     };
     // The picture stays through every view, so adding a line or a shift shows on it at once.
-    out.plant = !paying.value;
+    out.plant = true;
     if (part) out.back = { label: '‹ Factory', run: () => open('') };
     else {
         // Lines and shifts are what you tune; another factory is the one big step, so it is the main button.
@@ -822,73 +809,44 @@ function inspectBuild(defId: 'factory' | 'line'): Inspector {
     }
     out.price = money(initiativeCost(p.value, defId, w));
     out.facts.unshift(`${initiativeDuration(p.value, defId, w)} mo to build`);
-    out.facts.push('Paid from cash or a loan, not from the Operations fund');
-    // Cash is settled on the next screen, so it is not a reason to stop here.
-    const blocker = initiativeBlocker(p.value, defId, w) ?? '';
-    out.why = blocker === 'Not enough cash' ? '' : blocker;
+    out.facts.push('Paid from cash in the bank, not from the Operations fund');
+    out.why = initiativeBlocker(p.value, defId, w) ?? '';
+    const start = () => {
+        doubting.value = false;
+        return cmd({ type: 'startInitiative', defId, countryId: w });
+    };
+    // Another factory while the ones here are half empty or more: lines are the cheaper way to grow.
+    const slots = lineSlots(p.value, w);
+    const coming = p.value.active.filter((x) => x.defId === 'line' && x.countryId === w).length;
+    const empty = slots - m.lines - coming;
+    const roomy = defId === 'factory' && m.factories > 0 && empty >= slots * F.factory.spareWarning;
+    if (roomy && doubting.value && !out.why) {
+        const line = initiativeCost(p.value, 'line', w);
+        const lineWhy = initiativeBlocker(p.value, 'line', w);
+        out.status = `⚠ Are you sure? Your ${m.factories === 1 ? 'factory' : 'factories'} here ${m.factories === 1 ? 'has' : 'have'} room for ${empty} more ${empty === 1 ? 'line' : 'lines'}.`;
+        out.facts.unshift(
+            `A line costs ${money(line)} and adds ${num(lineOutput(p.value, w))} phones per shift; this factory costs ${out.price} for ${F.factory.includedLines} lines, plus ${money(F.factory.upkeepPerMonth)}/mo upkeep`
+        );
+        out.actions.push({
+            label: 'Add a line instead',
+            sub: lineWhy ?? money(line),
+            primary: true,
+            disabled: !!lineWhy || !playing.value,
+            run: () => {
+                doubting.value = false;
+                part_.value = 'line';
+            }
+        });
+        out.actions.push({ label: 'Build the factory anyway', disabled: !playing.value, run: start });
+        out.actions.push({ label: 'Cancel', run: () => (doubting.value = false) });
+        return out;
+    }
     out.actions.push({
         label: defId === 'factory' ? 'Build factory' : 'Add line',
-        sub: 'Choose how to pay',
         primary: true,
         disabled: !!out.why || !playing.value,
-        run: () => (paying.value = defId)
+        run: roomy ? () => (doubting.value = true) : start
     });
-    return out;
-}
-
-/**
- * How to pay for a factory or line: from cash, or financed with a loan. Shown after the player asks
- * to build, so it is always clear where the money comes from and what it leaves behind.
- */
-function inspectPayment(defId: 'factory' | 'line'): Inspector {
-    const w = here.value;
-    const what = defId === 'factory' ? 'factory' : 'production line';
-    const cost = initiativeCost(p.value, defId, w);
-    const cash = p.value.cash;
-    const month = game.state!.month;
-    const rate = annualInterestRate(p.value, month);
-    const out = blank('🏦', `Pay for the ${what}`);
-    out.name = money(cost);
-    const build = () => {
-        if (cmd({ type: 'startInitiative', defId, countryId: w })) paying.value = '';
-    };
-    const financed = (amount: number) => () => {
-        if (cmd({ type: 'loan', amount })) build();
-    };
-    const terms = (amount: number) => `${pct(rate, 1)} a year · ${money(Math.round((amount * rate) / 12))}/mo interest`;
-    const room = Math.max(0, creditLimit(p.value) - p.value.debt);
-    out.facts.push(`Cash in the bank ${money(cash)}`);
-    out.facts.push(`Debt ${money(p.value.debt)} of a ${money(creditLimit(p.value))} credit line`);
-
-    if (cash >= cost) {
-        out.text = `You have the cash for this ${what}. Pay for it outright, or keep your cash and finance it with a loan.`;
-        out.actions.push({
-            label: 'Pay from cash',
-            sub: `Leaves ${money(cash - cost)} in the bank`,
-            primary: true,
-            run: build
-        });
-        const whole = loanOffer({ ...p.value, cash: 0 }, month, cost);
-        if (!whole.refused)
-            out.actions.push({
-                label: `Finance ${money(whole.amount)} with a loan`,
-                sub: terms(whole.amount),
-                run: financed(whole.amount)
-            });
-        else out.facts.push(`A loan for the full amount is not available: ${whole.refused.toLowerCase()}`);
-    } else {
-        const offer = loanOffer(p.value, month, cost);
-        out.text = `You are ${money(cost - cash)} short of the price. Do you want to finance the rest with a loan?`;
-        if (offer.refused) out.why = `${offer.refused} (${money(room)} left on your credit line).`;
-        else
-            out.actions.push({
-                label: `Yes, borrow ${money(offer.amount)} and build`,
-                sub: `${money(Math.max(0, cash))} from cash + loan at ${terms(offer.amount)}`,
-                primary: true,
-                run: financed(offer.amount)
-            });
-    }
-    out.actions.push({ label: 'Cancel', run: () => (paying.value = '') });
     return out;
 }
 
@@ -928,6 +886,18 @@ function firmAction(out: Inspector, a: ActiveInitiative) {
         out.facts.push(`🏢 ${firmName(p.value, a)} is on this`);
         return;
     }
+    // A firm works on one action at a time and takes a break between jobs.
+    const busy = firmBusy(p.value, a);
+    if (busy && !isCapex(a.defId)) {
+        out.actions.push({
+            over: 'Consulting firm',
+            label: `Bring in ${firm}`,
+            sub: busy.replace(`${firm} is `, ''),
+            disabled: true,
+            run: () => {}
+        });
+        return;
+    }
     const offer = firmOffer(p.value, a);
     if (!offer) {
         // The option is always shown on a running project, so it is clear when a firm cannot help and why.
@@ -936,11 +906,21 @@ function firmAction(out: Inspector, a: ActiveInitiative) {
             : !Number.isFinite(projectEta(p.value, a))
               ? `${firm} works alongside your team: hire people first`
               : `Too close to finishing for ${firm} to help`;
-        out.actions.push({ label: `Bring in ${firm}`, sub: why, disabled: true, run: () => {} });
+        out.actions.push({
+            over: 'Consulting firm',
+            label: `Bring in ${firm}`,
+            sub: why,
+            disabled: true,
+            run: () => {}
+        });
         return;
     }
     const blocker = firmBlocker(p.value, a);
     const R = RULES.recall;
+    if (a.pitch)
+        out.facts.push(
+            `🏷 ${firm} has time to spare: ${pct(a.pitch.discount)} off for ${a.pitch.left} more ${a.pitch.left === 1 ? 'month' : 'months'}`
+        );
     out.facts.push(
         `${firm} can finish this in ${offer.to} mo instead of ${offer.from}, for a one-off fee from this fund` +
             (a.defId === 'nextgen'
@@ -948,8 +928,10 @@ function firmAction(out: Inspector, a: ActiveInitiative) {
                 : '')
     );
     out.actions.push({
+        over: 'Consulting firm',
         label: `Bring in ${firm}`,
-        sub: `${offer.from} → ${offer.to} mo · ${money(offer.fee)}`,
+        sub: `${offer.from} → ${offer.to} mo · ${money(offer.fee)}${offer.discount ? ` · ${pct(offer.discount)} off` : ''}`,
+        primary: !!offer.discount,
         disabled: !playing.value,
         run: () => {
             note.value = blocker ?? '';
@@ -1022,7 +1004,7 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
                 got >= full
                     ? 'full speed'
                     : busy > 0
-                      ? `${busy} on upkeep`
+                      ? `${busy} assigned`
                       : sharing > 1
                         ? `${sharing} projects share`
                         : 'for full speed',
@@ -1051,7 +1033,7 @@ function projectNeeds(into: Inspector, defId: InitiativeEffect, w: string | unde
         const after = supportNeed(p.value, key, levelsUnderWay(p.value, key) + 1);
         out.push({
             icon: '🧰',
-            label: 'Upkeep after',
+            label: 'Assigned after',
             value: `${before} → ${after} ${after === 1 ? 'person' : 'people'}`,
             sub: after > size ? `${after - size} short` : `${size - after} still free`,
             tone: after > size ? 'warn' : '',
@@ -1280,6 +1262,48 @@ function inspectBudgets(): Inspector {
     return out;
 }
 
+/** The three ways to raise money, behind one icon: pick one to see its terms and act on it. */
+function inspectFinancing(): Inspector {
+    const owedLong = termDebt(p.value);
+    let out: Inspector;
+    if (part_.value === 'treasury') out = inspectTreasury();
+    else if (part_.value === 'termloan') out = inspectTermLoans();
+    else if (part_.value === 'equity') out = inspectEquity();
+    else {
+        out = blank('💰', 'Financing');
+        out.name = `Owed ${money(p.value.debt + owedLong)}`;
+        out.text =
+            'Three ways to raise money. The credit line is short-term and flexible; a term loan is a fixed sum repaid monthly; selling shares brings cash you never repay, for a smaller piece of the company.';
+        out.facts.push(
+            `💳 Credit line: ${money(p.value.debt)} drawn of ${money(creditLimit(p.value))}`,
+            `🏦 Term loans: ${money(owedLong)} owed of ${money(termLimit(p.value))}`,
+            `Cash ${money(p.value.cash)}`
+        );
+    }
+    const open = (part: string) => {
+        part_.value = part;
+        level_.value = -1;
+        note.value = '';
+    };
+    const pickOf = (key: string, icon: string, label: string, badge: string) => ({
+        icon,
+        badge,
+        label,
+        state: 'info' as TileState,
+        progress: 0,
+        on: part_.value === key,
+        run: () => open(key)
+    });
+    out.parts = [
+        pickOf('treasury', '💳', 'Credit line', p.value.debt > 0 ? money(p.value.debt) : ''),
+        pickOf('termloan', '🏦', 'Term loans', owedLong > 0 ? money(owedLong) : ''),
+        pickOf('equity', '📈', 'Sell shares', '')
+    ];
+    if (part_.value) out.back = { label: '‹ Financing', run: () => open('') };
+    out.heads = [{ title: 'Financing', span: 3 }];
+    return out;
+}
+
 function inspectTreasury(): Inspector {
     const limit = creditLimit(p.value);
     const out = blank('💳', 'Credit line');
@@ -1417,8 +1441,8 @@ function inspectRivals(): Inspector {
     out.name = `Yours: generation ${p.value.product.generation}, appeal ${mine.toFixed(0)}`;
     out.text = `Your phone is ${Math.round(p.value.product.ageMonths)} months old (${lifecyclePhase(p.value.product.ageMonths)}). Appeal fades with age until the next generation.`;
     const N = RULES.newModel;
-    const rate = ageingRate(p.value);
-    if (rate < 1) out.facts.push(`Ageing ${pct(1 - rate)} more slowly than normal right now`);
+    const rate = agingRate(p.value);
+    if (rate < 1) out.facts.push(`Aging ${pct(1 - rate)} more slowly than normal right now`);
     const risk = recallRisk(p.value);
     out.facts.push(
         `Recall risk: ${risk.mult === 1 ? 'normal' : `${risk.mult.toFixed(risk.mult < 1 ? 2 : 1).replace(/\.0$/, '')} times normal`}${risk.reasons.length ? ` (${risk.reasons.join('; ')})` : ''}`
@@ -1497,7 +1521,7 @@ function inspectClass(): Inspector {
         me: i === now
     }));
     out.facts.push(
-        'A new generation sets Design and Performance back a level each, so the class can drop at launch until they are re-fitted'
+        'A new generation starts Design and Performance again from zero, so the class falls back to Essential at launch until they are re-fitted'
     );
     if (now < K.names.length - 1)
         out.status = `${K.needs[now + 1] - built} more ${K.needs[now + 1] - built === 1 ? 'level' : 'levels'} for ${K.names[now + 1]}`;
@@ -1515,7 +1539,38 @@ function inspectCombo(id: string): Inspector {
     return out;
 }
 
+/** Money is what stands in the way: the department's fund, or the cash in the bank. */
+const MONEY = /^(Over budget|Not enough cash)/;
+/**
+ * Whatever is being looked at, a department that is short of money does not go to the bank itself:
+ * it meets with Finance, which holds both fixes (Budgets for a fund, Financing for cash).
+ */
 const inspector = computed<Inspector | null>(() => {
+    const out = pane.value;
+    if (!out || props.finance || !playing.value || !MONEY.test(out.why)) return out;
+    const fund = out.why.startsWith('Over budget');
+    // Say how much there is, so the gap is plain before the meeting.
+    const why = out.why === 'Not enough cash' ? `Not enough cash: the bank holds ${money(p.value.cash)}` : out.why;
+    const cfo = officerOf(p.value, 'governance');
+    const name = role.value.dept;
+    const meet: Action = {
+        label: cfo ? 'Meet with Finance' : 'Hire a CFO',
+        sub: !cfo
+            ? 'Nobody in Finance to raise the money'
+            : fund
+              ? `Ask for more in the ${name} fund`
+              : 'Ask how to raise the cash',
+        primary: true,
+        run: () =>
+            game.meetFinance({
+                text: `${name} · ${out.title === name ? out.name : out.title}${out.price ? ` (${out.price})` : ''}. ${why}.`,
+                fund,
+                back: { panel: props.dept, region: region.value, tile: selected.value, label: name }
+            })
+    };
+    return { ...out, why, actions: [...out.actions.map((a) => ({ ...a, primary: false })), meet] };
+});
+const pane = computed<Inspector | null>(() => {
     const key = selected.value;
     if (key === 'class') return inspectClass();
     if (key.startsWith('combo:')) return inspectCombo(key.slice(6));
@@ -1525,9 +1580,7 @@ const inspector = computed<Inspector | null>(() => {
     if (key === 'team') return inspectTeamMain();
     if (key === 'price') return inspectPrice();
     if (key === 'budgets') return inspectBudgets();
-    if (key === 'treasury') return inspectTreasury();
-    if (key === 'termloan') return inspectTermLoans();
-    if (key === 'equity') return inspectEquity();
+    if (key === 'financing') return inspectFinancing();
     if (key === 'rivals') return inspectRivals();
     if (key.startsWith('combo:')) return inspectCombo(key.slice(6));
     if (key.startsWith('claim:')) return inspectClaim(Number(key.slice(6)));
@@ -1548,7 +1601,7 @@ const inspector = computed<Inspector | null>(() => {
             out.phone = true;
             // Under the cards, so the next generation stays in view without scrolling.
             out.facts.push(
-                `Design and Performance are built for generation ${p.value.product.generation}. When the next generation launches, each drops ${RULES.newModel.levelsLost} level and has to be re-fitted, at ${Math.round(RULES.newModel.refitCost * 100)}% of the usual price.`
+                `Design and Performance are built for generation ${p.value.product.generation}. When the next generation launches, each starts again from zero and has to be re-fitted, at ${Math.round(RULES.newModel.refitCost * 100)}% of the usual price.`
             );
         } else {
             out.software = true;
@@ -1634,7 +1687,7 @@ const teamMeter = computed<Meter>(() => {
     return {
         label: 'Team capacity',
         value: have ? `${have} ${have === 1 ? 'person' : 'people'} · ${s.free} free` : '0 people',
-        fill: have ? Math.min(1, (s.upkeep + s.building) / have) : 0,
+        fill: have ? Math.min(1, (s.upkeep + s.loan + s.building) / have) : 0,
         tone: have && s.free === 0 ? 'warn' : '',
         opens: 'team'
     };
@@ -1649,8 +1702,13 @@ function teamSplit(c: Company, key: string, extra = 0) {
     const running = teamProjects(c, key);
     const n = running.length + (extra ? 1 : 0);
     const crews = running.reduce((sum, a) => sum + (extra ? crewOn(c, key, a.people, n) : crewFor(c, a)), 0);
-    const building = Math.min(have - upkeep, Math.round((crews + (extra ? crewOn(c, key, extra, n) : 0)) * 10) / 10);
-    return { have, upkeep, building, free: Math.round((have - upkeep - building) * 10) / 10 };
+    // People lent to a market that is opening are spoken for until it opens.
+    const loan = Math.min(have - upkeep, onLoan(c, key));
+    const building = Math.min(
+        have - upkeep - loan,
+        Math.round((crews + (extra ? crewOn(c, key, extra, n) : 0)) * 10) / 10
+    );
+    return { have, upkeep, loan, building, free: Math.round((have - upkeep - loan - building) * 10) / 10 };
 }
 /** A phone's appeal in the player's home market: the phone itself, less being dated, plus Design and Performance. */
 function appealOf(c: Company): number {
@@ -1661,7 +1719,7 @@ function appealOf(c: Company): number {
 type InHand = InitiativeEffect | 'shift';
 const inHand = computed<InHand | null>(() => {
     const key = selected.value;
-    if (!chief.value || !key || paying.value) return null;
+    if (!chief.value || !key) return null;
     if (key === 'plant') {
         const part = part_.value;
         // Shifts are a setting, not a project: the preview is the next shift up.
@@ -1735,7 +1793,7 @@ function changes(from: Company, q: Company, ids: InHand[], id: InHand | null): E
         if (then.free !== now.free)
             out[teamMeter.value.label] = {
                 value: `${then.free} free`,
-                fill: now.have ? Math.min(1, (then.upkeep + then.building) / now.have) : 1
+                fill: now.have ? Math.min(1, (then.upkeep + then.loan + then.building) / now.have) : 1
             };
     }
     if (props.dept === 'growth') {
@@ -1783,10 +1841,10 @@ function changes(from: Company, q: Company, ids: InHand[], id: InHand | null): E
         const age = Math.round(q.product.ageMonths);
         const T = RULES.tracks;
         // The operating system only slows a phone past two years: on a younger one, show what it will do then.
-        const young = ids.includes('os') && q.product.ageMonths < T.osAgeingFrom;
-        const rate = young ? ageingRate({ ...q, product: { ...q.product, ageMonths: T.osAgeingFrom } }) : ageingRate(q);
+        const young = ids.includes('os') && q.product.ageMonths < T.osAgingFrom;
+        const rate = young ? agingRate({ ...q, product: { ...q.product, ageMonths: T.osAgingFrom } }) : agingRate(q);
         const after = `${age} mo · ${pct(rate)}${young ? ' yr 2+' : ''}`;
-        if (after !== `${Math.round(from.product.ageMonths)} mo · ${pct(ageingRate(from))}`)
+        if (after !== `${Math.round(from.product.ageMonths)} mo · ${pct(agingRate(from))}`)
             // Only the part that changes, so the label keeps its room.
             out['Phone age'] = {
                 value: age === Math.round(from.product.ageMonths) ? after.slice(after.indexOf('·') + 2) : after,
@@ -1881,7 +1939,7 @@ const deptMeters = computed<Meter[]>(() => {
             {
                 label: 'Phone age',
                 // The age, and how fast it is climbing (100% is normal; Design, the operating system and the CTO slow it).
-                value: `${age} mo · ${pct(ageingRate(p.value))}`,
+                value: `${age} mo · ${pct(agingRate(p.value))}`,
                 fill: clamp(age / 48),
                 tone: age > 36 ? 'bad' : age > 24 ? 'warn' : ''
             },
@@ -2061,6 +2119,10 @@ const alert = computed(() => {
 
 <template>
     <div class="dept-screen" role="dialog" :aria-label="DEPTS.find((d) => d.id === dept)!.name">
+        <div v-if="finance && game.ask" class="ask-banner" role="status">
+            <span>{{ game.ask.text }}</span>
+            <button class="btn primary" @click="game.leaveFinance()">‹ Back to {{ game.ask.back.label }}</button>
+        </div>
         <header class="dept-title">
             <OfficerAvatar v-if="chief" :name="chief.name" :region="p.homeId" />
             <span v-else class="ico">{{ deptDef.icon }}</span>
@@ -2220,9 +2282,10 @@ const alert = computed(() => {
                         <div
                             class="plan-bar"
                             role="img"
-                            :aria-label="`${inspector.plan.upkeep} on upkeep, ${inspector.plan.building} building, ${inspector.plan.free} free`"
+                            :aria-label="`${inspector.plan.upkeep} assigned, ${inspector.plan.building} building, ${inspector.plan.free} free`"
                         >
                             <i class="upkeep" :style="{ flexGrow: inspector.plan.upkeep }"></i>
+                            <i class="loan" :style="{ flexGrow: inspector.plan.loan }"></i>
                             <i class="building" :style="{ flexGrow: inspector.plan.building }"></i>
                             <i class="free" :style="{ flexGrow: inspector.plan.free }"></i>
                             <u
@@ -2234,17 +2297,20 @@ const alert = computed(() => {
                         </div>
                         <ul class="plan-key">
                             <li>
-                                <i class="upkeep"></i>Upkeep <b>{{ inspector.plan.upkeep }}</b>
+                                <i class="upkeep"></i>Assigned <b>{{ inspector.plan.upkeep }}</b>
                             </li>
                             <li>
                                 <i class="building"></i>Building <b>{{ inspector.plan.building }}</b>
+                            </li>
+                            <li v-if="inspector.plan.loan">
+                                <i class="loan"></i>Opening markets <b>{{ inspector.plan.loan }}</b>
                             </li>
                             <li>
                                 <i class="free"></i>Free <b>{{ inspector.plan.free }}</b>
                             </li>
                         </ul>
                         <p v-if="inspector.plan.ahead" class="plan-ahead">
-                            ▲ Upkeep is heading to {{ inspector.plan.ahead }} as sales grow
+                            ▲ Assigned is heading to {{ inspector.plan.ahead }} as sales grow
                         </p>
                         <ul v-if="inspector.plan.projects.length" class="plan-projects">
                             <li v-for="x in inspector.plan.projects" :key="x.name" :class="{ stalled: x.stalled }">
@@ -2344,6 +2410,7 @@ const alert = computed(() => {
                                 @click="a.run"
                             >
                                 <OfficerAvatar v-if="a.avatar" :name="a.avatar" :region="p.homeId" />
+                                <small v-if="a.over" class="over">{{ a.over }}</small>
                                 <span>{{ a.label }}</span>
                                 <small v-if="a.sub">{{ a.sub }}</small>
                             </button>

@@ -15,7 +15,9 @@ export const RULES = {
     appealRef: 60,
 
     /** How a game starts and how it ends: tweak in src/rules/game.json. */
+    /** What a rival starts with, and what the player starts with at each difficulty. */
     startCash: GAME.start.cash,
+    playerCash: GAME.start.playerCash as Record<string, number>,
     /** Day one: how the starting cash is split between the departments by default, and the step for moving money. */
     startFunds: GAME.start.departmentFunds,
     fundStep: GAME.start.fundStep,
@@ -24,6 +26,12 @@ export const RULES = {
     organic: GAME.organic,
     startCapacity: SUPPLY.startCapacity,
     startUnitCost: 240,
+    /**
+     * The player's edge on manufacturing cost: every phone the player makes costs this share of what the
+     * formula gives. 1 is none; 0.9 is 10% cheaper, which lifts gross margin from about 47% to about 52%.
+     * It is read each month, so a change applies to a game already under way.
+     */
+    playerUnitCost: 0.9,
     startCollectionRate: 0.6,
     startAppeal: 58,
     homeAwareness: GAME.start.homeAwareness,
@@ -56,12 +64,13 @@ export const RULES = {
     trackCostPerMarket: 0.3,
     /**
      * A new phone generation: work done on the old model's hardware has to be done again for the new one.
-     * Each listed track drops by `levelsLost` at launch; re-fitting a dropped level costs and takes this
+     * Each listed track drops by `levelsLost` at launch (set past the top level, so it starts again from
+     * zero, for the player and rivals alike); re-fitting a dropped level costs and takes this
      * share of the normal price and time. Tracks not listed belong to the company and carry over.
      */
     newModel: {
         tracks: ['design', 'performance'] as const,
-        levelsLost: 1,
+        levelsLost: 99,
         /** Appeal lost for each generation a phone is behind the newest one on sale, and the most that can cost. */
         behindAppeal: 4,
         behindMax: 12,
@@ -84,12 +93,12 @@ export const RULES = {
         appealWeak: 2,
         /**
          * Each Operating system level makes the phone age this much more slowly once it is past its peak
-         * (osAgeingFrom months): software updates keep an older phone fresh.
+         * (osAgingFrom months): software updates keep an older phone fresh.
          */
-        osAgeing: 0.1,
-        osAgeingFrom: 24,
+        osAging: 0.1,
+        osAgingFrom: 24,
         /** Each Product design level makes the phone age this much more slowly, from launch: better hardware dates less quickly. */
-        designAgeing: 0.05,
+        designAging: 0.05,
         /**
          * Finishing a Product design level is a hardware refresh: it takes this many months off the
          * phone's age, but never below the age at which a phone reaches its peak.
@@ -200,6 +209,8 @@ export const RULES = {
         /** How project size and the people needed to keep levels running grow with sales. */
         projects: STAFF.projects,
         skills: STAFF.skills,
+        /** People each home team lends to a market entry while it runs, by department. */
+        entryDraw: STAFF.entryDraw as Partial<Record<string, number>>,
         hireCost: STAFF.hireCostPerPerson,
         severanceMonths: STAFF.severanceMonths,
         layoffBoard: STAFF.layoffBoardPenalty,
@@ -245,9 +256,39 @@ export const RULES = {
         graceMonths: GAME.start.boardGraceMonths
     },
 
-    /** Board warnings: how many per game, and how long each problem must be ignored first. */
+    /** Memos from the chief officers: how often they write, and what makes each subject worth raising. */
+    memo: {
+        /** A memo of any kind (board, internal, legal) is cleared away once it is older than this many months. */
+        expireMonths: 12,
+        /** No memos in the first months, and at least this many months between any two. */
+        quietMonths: 3,
+        between: 2,
+        /** Months before the same officer writes again, and before a subject comes up again. */
+        gap: 4,
+        repeat: 12,
+        /** Phone age (months) at which the CTO asks for a successor, and for operating system work. */
+        phoneAge: 18,
+        osAge: 12,
+        /** Demand over sales by this factor: the COO asks for capacity. */
+        shortfall: 1.1,
+        /** Monthly freight into one region that makes a local factory worth raising. */
+        freight: 50000,
+        /** A case with this many months left to answer is urgent. */
+        claimMonths: 2,
+        /** The CFO asks for an ERP system from this month on. */
+        erpMonth: 6,
+        /** Credit-line debt over this many months of sales (and over the floor) is too much. */
+        creditMonths: 3,
+        creditFloor: 500000,
+        /** A fund holding this many months of its income (and over the floor) is not being spent. */
+        fundMonths: 8,
+        fundFloor: 1000000,
+        /** Share price behind the board's expectation and operating profit under this share of sales: the CFO asks for cost cuts. */
+        marginFloor: 0.15
+    },
+
+    /** Board warnings: how long each problem must be ignored first. Each kind is given once. */
     advisor: {
-        maxWarnings: 3,
         quietMonths: 6,
         /** Losses in the first months are expected and do not count toward the losing-money warning. */
         startupMonths: 12,
@@ -314,7 +355,13 @@ export const RULES = {
      */
     firm: {
         speed: 0.5,
-        costShare: 0.8
+        costShare: 0.8,
+        /** Months a firm is unavailable after a job it worked on finishes. */
+        restMonths: 6,
+        /** Chance each month that a free firm pitches a discount on one running action, and what it offers. */
+        pitchChance: 0.1,
+        pitchDiscount: 0.3,
+        pitchMonths: 3
     },
 
     /** What the CEO can learn and then do in person. See src/rules/ceo.json. */

@@ -11,10 +11,11 @@ import {
     marketPhase,
     marketPrice,
     modifierProduct,
+    offerParts,
     PHASES,
     reachPlateau
 } from '../engine/market';
-import { isLarge, isRegulated, isWealthy } from '../engine/tracks';
+import { entryComplianceNeed, isLarge, isWealthy } from '../engine/tracks';
 import { regionUnitCost } from '../engine/finance';
 import { boost } from '../engine/officers';
 import { RULES } from '../industries/consumer-electronics';
@@ -48,6 +49,99 @@ const rows = computed(() => {
         }));
     const rest = Math.max(0, 1 - list.reduce((sum, r) => sum + r.share, 0));
     return [...list, { name: 'Local brands & unserved', color: '#5a6675', share: rest, price: 0 }];
+});
+
+/**
+ * Why each rival sells more or less than you here: its offer set against yours, part by part, with
+ * the parts that count for most first. The figures are the ones the split of demand is made from.
+ */
+const CLASS = RULES.tracks.phoneClass;
+const versus = computed(() => {
+    const s = game.state;
+    const me = game.player;
+    if (!s || !me || !def.value || !pos.value?.present) return [];
+    const mine = offerParts(s, me, def.value);
+    if (!mine) return [];
+    const id = def.value.id;
+    return s.companies
+        .filter((c) => !c.isPlayer)
+        .map((c) => ({ c, o: offerParts(s, c, def.value!) }))
+        .filter((x) => x.o)
+        .sort((a, b) => b.c.markets[id].share - a.c.markets[id].share)
+        .map(({ c, o }) => {
+            const r = o!;
+            const price = (n: number) => `$${Math.round(n)}`;
+            // How much each part multiplies their pull against yours (1 = level). Appeal counts twice over.
+            const parts = [
+                {
+                    edge: r.awareness / mine.awareness,
+                    win: 'higher awareness',
+                    lose: 'lower awareness',
+                    them: pct(r.awareness),
+                    you: pct(mine.awareness)
+                },
+                {
+                    edge: r.reach / mine.reach,
+                    win: 'higher reach',
+                    lose: 'lower reach',
+                    them: pct(r.reach),
+                    you: pct(mine.reach)
+                },
+                {
+                    edge: (r.appeal / mine.appeal) ** 2,
+                    win: 'a more appealing phone',
+                    lose: 'a less appealing phone',
+                    them: `${Math.round(r.appeal * 100)}`,
+                    you: `${Math.round(mine.appeal * 100)}`
+                },
+                // What buyers make of the price has two sides: the price itself, and the class of phone it is asked for.
+                ...(Math.abs(Math.log(r.priceFactor / mine.priceFactor)) > Math.log(1.05)
+                    ? [
+                          {
+                              edge: (mine.price / r.price) ** RULES.priceElasticity,
+                              win: 'a lower price',
+                              lose: 'a higher price',
+                              them: price(r.price),
+                              you: price(mine.price)
+                          },
+                          {
+                              edge:
+                                  ((1 + CLASS.tolerance[r.phoneClass]) / (1 + CLASS.tolerance[mine.phoneClass])) **
+                                  RULES.priceElasticity,
+                              win: 'a higher class of phone, so buyers accept its price more readily',
+                              lose: 'a lower class of phone, so buyers accept its price less readily',
+                              them: CLASS.names[r.phoneClass],
+                              you: CLASS.names[mine.phoneClass]
+                          }
+                      ]
+                    : []),
+                {
+                    edge: r.loyalty / mine.loyalty,
+                    win: 'more loyal buyers',
+                    lose: 'fewer loyal buyers',
+                    them: '',
+                    you: ''
+                }
+            ].filter((x) => Number.isFinite(x.edge));
+            const line = (x: (typeof parts)[number], ahead: boolean) =>
+                `${ahead ? x.win : x.lose}${x.them ? ` (${x.them} vs your ${x.you})` : ''}`;
+            const ahead = parts.filter((x) => x.edge > 1.05).sort((a, b) => b.edge - a.edge);
+            const behind = parts.filter((x) => x.edge < 1 / 1.05).sort((a, b) => a.edge - b.edge);
+            const lead = c.markets[id].share - pos.value!.share;
+            return {
+                name: c.name,
+                color: hex(c.color),
+                verdict:
+                    Math.abs(lead) < 0.005
+                        ? 'Level with you'
+                        : lead > 0
+                          ? `Ahead of you by ${pct(lead, 1)}`
+                          : `Behind you by ${pct(-lead, 1)}`,
+                winning: lead > 0,
+                ahead: ahead.map((x) => line(x, true)),
+                behind: behind.map((x) => line(x, false))
+            };
+        });
 });
 
 const refPrice = computed(() => (game.state && def.value ? Math.round(localRefPrice(game.state, def.value)) : 0));
@@ -116,7 +210,7 @@ function setOffset(e: Event) {
 const traitHelp = {
     wealth: 'Wealthy markets respond best to Online ads, Retail partners and Product design; emerging markets to Distributors, Performance and Emerging-market operations.',
     size: 'Large markets respond best to Mass media.',
-    regulated: 'Needs Compliance level 2 before you can enter. Other regions need level 1.'
+    far: 'Far from your home region: needs Compliance level 2 at home before you can enter. Regions next door need level 1.'
 };
 const playing = computed(() => game.state?.status === 'playing');
 
@@ -147,8 +241,11 @@ const news = computed(() =>
                 <div class="traits">
                     <span class="chip" :title="traitHelp.wealth">{{ isWealthy(def) ? 'Wealthy' : 'Emerging' }}</span>
                     <span class="chip" :title="traitHelp.size">{{ isLarge(def) ? 'Large' : 'Small' }}</span>
-                    <span v-if="isRegulated(def.id)" class="chip warn-chip" :title="traitHelp.regulated"
-                        >Regulated</span
+                    <span
+                        v-if="!isHome && !pos.present && entryComplianceNeed(game.player!, def.id) > 1"
+                        class="chip warn-chip"
+                        :title="traitHelp.far"
+                        >Far from home</span
                     >
                 </div>
             </div>
@@ -190,8 +287,8 @@ const news = computed(() =>
                 this market.
             </p>
             <p v-if="primed" class="warn">
-                You already sell next door: entry is {{ pct(RULES.spilloverDiscount) }} cheaper and you start better
-                known here.
+                You already sell next door: entry is {{ pct(RULES.spilloverDiscount) }} cheaper and you start with some
+                awareness here.
             </p>
             <InitiativeRow def-id="entry" :country-id="def.id" />
         </section>
@@ -310,6 +407,8 @@ const news = computed(() =>
             <label v-if="!isHome" class="check">
                 <input
                     id="region-transfer"
+                    class="switch"
+                    role="switch"
                     type="checkbox"
                     :checked="pos.transfer"
                     @change="setTransfer(($event.target as HTMLInputElement).checked)"
@@ -347,6 +446,26 @@ const news = computed(() =>
                 <span class="val">{{ pct(r.share, 1) }}</span>
                 <span class="meter"><i :style="{ width: r.share * 100 + '%', background: r.color }"></i></span>
             </div>
+        </section>
+
+        <section v-if="pos.present && mode === 'competition' && versus.length">
+            <h3>Why</h3>
+            <div v-for="r in versus" :key="r.name" class="versus" :class="{ winning: r.winning }">
+                <div class="who">
+                    <span class="dot" :style="{ background: r.color }"></span>
+                    <b class="grow">{{ r.name }}</b>
+                    <span class="verdict">{{ r.verdict }}</span>
+                </div>
+                <ul>
+                    <li v-for="x in r.ahead" :key="x" class="up">▲ They have {{ x }}</li>
+                    <li v-for="x in r.behind" :key="x" class="down">▼ They have {{ x }}</li>
+                    <li v-if="!r.ahead.length && !r.behind.length" class="muted">Their offer is much like yours.</li>
+                </ul>
+            </div>
+            <p class="muted small">
+                ▲ pulls buyers to them, ▼ to you. The biggest reason is listed first. Appeal is scored against a
+                standard phone at 100.
+            </p>
         </section>
 
         <section v-if="pos.present && (mode === 'profit' || mode === 'competition')">

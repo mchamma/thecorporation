@@ -4,7 +4,7 @@ import { INITIATIVE_BY_ID } from '../data/initiatives';
 import PACE from '../rules/rivals.json';
 import { initiativeBlocker, initiativeCost, startInitiative, timesCompleted } from './initiatives';
 import { nextRandom, pick } from './random';
-import { isRegulated, lvl } from './tracks';
+import { entryComplianceNeed, lvl } from './tracks';
 import type { Company, GameState, InitiativeEffect } from './types';
 
 const RESERVE = 800_000;
@@ -83,8 +83,8 @@ function act(state: GameState, c: Company): void {
         const targets = COUNTRIES.filter((k) => !c.markets[k.id].present).slice(0, 5);
         if (targets.length) {
             const target = pick(state, targets).id;
-            // Any new market needs a compliance office; a regulated one needs licences too.
-            if (lvl(c, 'compliance') < (isRegulated(target) ? 2 : 1)) {
+            // A market next door needs a compliance office; one further away needs licences too.
+            if (lvl(c, 'compliance') < entryComplianceNeed(c, target)) {
                 if (tryStart(state, c, 'compliance')) return;
             } else if (tryStart(state, c, 'entry', target)) return;
         }

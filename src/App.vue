@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import BudgetDialog from './components/BudgetDialog.vue';
 import CeoDialog from './components/CeoDialog.vue';
 import FirmDialog from './components/FirmDialog.vue';
+import ProjectsPanel from './components/ProjectsPanel.vue';
 import CountryPanel from './components/CountryPanel.vue';
 import DepartmentPanel from './components/DepartmentPanel.vue';
 import EventDialog from './components/EventDialog.vue';
@@ -11,14 +12,17 @@ import GameHud from './components/GameHud.vue';
 import ShareDialog from './components/ShareDialog.vue';
 import WarningDialog from './components/WarningDialog.vue';
 import WorldMap from './components/WorldMap.vue';
-import { COUNTRY_BY_ID } from './data/countries';
+import { COUNTRIES, COUNTRY_BY_ID } from './data/countries';
 import { DEPTS, INITIATIVE_BY_ID } from './data/initiatives';
 import { HOME_OPTIONS, RULES } from './industries/consumer-electronics';
 import { alerts as alertsOf, type Alert } from './engine/alerts';
 import { timesCompleted } from './engine/initiatives';
-import { projectEta, skillOf, SKILLS, teamDept, teamRegion, TOP_SKILL } from './engine/staff';
+import { isMemo, NEWS_CATS, newsCat } from './engine/news';
+import type { MemoLink, NewsCat } from './engine/types';
+import { fightOdds, lossBill, SCRUTINY_KINDS } from './engine/scrutiny';
+import { isFinanceTeam, projectEta, skillOf, SKILLS, teamDept, teamRegion, TOP_SKILL } from './engine/staff';
 import { useGameStore } from './stores/game';
-import { dateLabel } from './utils/format';
+import { dateLabel, money } from './utils/format';
 
 const game = useGameStore();
 const name = ref('');
@@ -28,7 +32,52 @@ const homeRegion = computed(() => HOME_OPTIONS.find((h) => h.countries.includes(
 
 onMounted(() => game.checkSave());
 
-const allNews = computed(() => (game.state ? [...game.state.log].reverse() : []));
+/** Which kind of news is on show; empty shows all of it. */
+const newsFilter = ref<NewsCat | ''>('');
+const allNews = computed(() =>
+    game.state ? [...game.state.log].reverse().map((e) => ({ ...e, cat: newsCat(e) })) : []
+);
+/** The News and the Memos are two screens over the same record: memos are what is written to the CEO. */
+const memosOpen = computed(() => game.panel === 'memos');
+const feedCats = computed(() => NEWS_CATS.filter((c) => isMemo(c.id) === memosOpen.value));
+const feedNews = computed(() => allNews.value.filter((e) => isMemo(e.cat) === memosOpen.value));
+const shownNews = computed(() => feedNews.value.filter((e) => !newsFilter.value || e.cat === newsFilter.value));
+/** Memos that have arrived since the Memos were last open: the count on the Memos tile. */
+const memos = computed(() => allNews.value.filter((e) => isMemo(e.cat)));
+/** How far the memos have been read: the month of the newest one seen, and how many of that month's. Old memos expire, so a plain count would drift. */
+const memosSeen = ref({ month: -1, n: 0 });
+const inMonth = (month: number) => memos.value.filter((e) => e.month === month).length;
+const unreadMemos = computed(
+    () =>
+        memos.value.filter((e) => e.month > memosSeen.value.month).length +
+        Math.max(0, inMonth(memosSeen.value.month) - memosSeen.value.n)
+);
+watch(
+    () => [game.panel, memos.value.length, !!game.state, game.state?.month] as const,
+    ([panel, , playing], old) => {
+        // Everything already in a game that has just been opened counts as read, and so does whatever is on screen.
+        if (panel === 'memos' || (playing && !old?.[2])) {
+            const month = memos.value[0]?.month ?? -1;
+            memosSeen.value = { month, n: inMonth(month) };
+        }
+        if (panel !== old?.[0]) newsFilter.value = '';
+    },
+    { immediate: true }
+);
+/** A memo's button: open the screen its writer points at. */
+function follow(go: MemoLink) {
+    if (go.panel === 'projects') {
+        game.entryRegion = go.region ?? null;
+        game.panel = 'projects';
+    } else if (go.panel === 'finance' || go.panel === 'budget' || go.panel === 'report' || go.panel === 'news') {
+        game.focus = go.tile ?? '';
+        // The cases: major ones are in the Memos, the rest in the News.
+        if (go.panel === 'news') game.panel = majorCount.value ? 'memos' : 'news';
+        else game.panel = go.panel;
+    } else game.openDept(go.panel, go.region ?? game.player!.homeId, go.tile ?? '');
+}
+const newsCount = (cat: NewsCat) => allNews.value.filter((e) => e.cat === cat).length;
+const catOf = (cat: NewsCat) => NEWS_CATS.find((c) => c.id === cat)!;
 const active = computed(() => game.player?.active ?? []);
 /** Months left on a project at its team's current size and workload. */
 function eta(a: (typeof active.value)[number]): string {
@@ -44,7 +93,7 @@ const trainings = computed(() => {
         const dept = DEPTS.find((d) => d.id === teamDept(key))!;
         return {
             key,
-            name: `${dept.name} training`,
+            name: `${isFinanceTeam(key) ? 'Finance' : dept.name} training`,
             code: COUNTRY_BY_ID[teamRegion(key)]?.code ?? '',
             to: next.name,
             left,
@@ -63,14 +112,46 @@ function openAlert(a: Alert) {
 function openProject(a: (typeof active.value)[number]) {
     game.firmUid = a.uid;
 }
-/** Cases waiting for an answer in Legal. */
-const claimCount = computed(() => game.player?.claims?.length ?? 0);
+/** Cases waiting for an answer: minor ones are counted on the News tile, major ones on the Memos tile. */
+const majorCount = computed(() => game.player?.claims?.filter((c) => c.major).length ?? 0);
+const minorCount = computed(() => (game.player?.claims?.length ?? 0) - majorCount.value);
+const memoAlerts = computed(() => unreadMemos.value + majorCount.value);
+/** Cases waiting for an answer, shown at the top of the News with what can be done about each. */
+const claims = computed(() => {
+    const p = game.player;
+    if (!p) return [];
+    // The ones that matter most first.
+    return [...(p.claims ?? [])]
+        .sort((a, b) => Number(!!b.major) - Number(!!a.major) || a.left - b.left)
+        .map((c) => ({
+            ...c,
+            icon: SCRUTINY_KINDS.find((k) => k.id === c.kind)!.icon,
+            // Where the case is: its region, or the whole company for one that names none.
+            where: COUNTRIES.some((k) => c.title.includes(k.name))
+                ? ''
+                : c.countryId
+                  ? COUNTRY_BY_ID[c.countryId].name
+                  : 'Company-wide',
+            odds: Math.round(fightOdds(p, c.kind, c.countryId) * 100),
+            loss: lossBill(c.amount)
+        }));
+});
+/** The cases on show: major ones in the Memos, minor ones in the News. */
+const shownClaims = computed(() => claims.value.filter((c) => !!c.major === memosOpen.value));
+function answerClaim(uid: number, settle: boolean) {
+    game.command({ type: 'answerClaim', uid, settle });
+}
+function openClaim(c: { uid: number; countryId?: string }) {
+    game.openDept('governance', c.countryId ?? game.player!.homeId, `claim:${c.uid}`);
+}
 const deptCount = (id: string) => active.value.filter((a) => INITIATIVE_BY_ID[a.defId].dept === id).length;
 /** Name of a running project; tracks show the level being built. */
 function projectName(a: { defId: keyof typeof INITIATIVE_BY_ID; countryId?: string }): string {
     const def = INITIATIVE_BY_ID[a.defId];
     const held = game.player ? timesCompleted(game.player, a.defId, a.countryId) : 0;
     if (a.defId === 'nextgen') return `Generation ${held + 2}`;
+    // Audit's levels are things in their own right (an ERP system, internal controls): show the thing, not a number.
+    if (a.defId === 'audit' && def.levels?.[held]) return def.levels[held].name;
     return def.levels ? `${def.name} ${held + 1}` : def.name;
 }
 /**
@@ -108,8 +189,9 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
                     <b>{{ RULES.stock.holdMonths }}</b> months, then keep going: $250, $500 and beyond
                 </li>
                 <li>
-                    There is no deadline, but you start with nothing sold and ${{ (RULES.startCash / 1e6).toFixed(0) }}M
-                    in the bank
+                    There is no deadline, but you start with nothing sold and ${{
+                        (RULES.playerCash.normal / 1e6).toFixed(0)
+                    }}M in the bank
                 </li>
                 <li>
                     You lose if you run out of cash, your shares become worthless, or rivals take
@@ -158,17 +240,29 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
             >
                 <span class="ico">{{ d.icon }}</span>
                 <span class="lbl">{{ d.id === 'governance' ? 'Legal' : d.name }}</span>
-                <span
-                    v-if="d.id === 'governance' && claimCount"
-                    class="badge alert"
-                    :aria-label="`${claimCount} cases to answer`"
-                    >⚖ {{ claimCount }}</span
-                >
-                <span v-else-if="deptCount(d.id)" class="badge">{{ deptCount(d.id) }}</span>
+                <!-- Cases to answer are flagged on the News tile only; the Legal docket still lists them. -->
+                <span v-if="deptCount(d.id)" class="badge">{{ deptCount(d.id) }}</span>
             </button>
             <button :class="{ on: finance }" @click="game.panel = 'finance'">
                 <span class="ico">🏦</span>
                 <span class="lbl">Finance</span>
+            </button>
+            <button :class="{ on: game.panel === 'memos' }" @click="game.panel = 'memos'">
+                <span class="ico">✉️</span>
+                <span class="lbl">Memos</span>
+                <span
+                    v-if="memoAlerts"
+                    class="badge alert"
+                    :aria-label="`${unreadMemos} new memos, ${majorCount} major lawsuits to answer`"
+                    >{{ majorCount ? '⚠ ' : '' }}{{ memoAlerts }}</span
+                >
+            </button>
+            <button :class="{ on: game.panel === 'news' }" @click="game.panel = 'news'">
+                <span class="ico">📰</span>
+                <span class="lbl">News</span>
+                <span v-if="minorCount" class="badge alert" :aria-label="`${minorCount} lawsuits to answer`"
+                    >⚠ {{ minorCount }}</span
+                >
             </button>
         </nav>
 
@@ -186,7 +280,8 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
                 </button>
                 <button v-for="a in active" :key="a.uid" class="proj tap" @click="openProject(a)">
                     <span class="grow">
-                        {{ projectName(a) }}<template v-if="a.firm"> 🏢</template>
+                        {{ projectName(a) }}<template v-if="a.firm"> 🏢</template
+                        ><template v-else-if="a.pitch"> 🏷</template>
                         <template v-if="a.countryId"> · {{ COUNTRY_BY_ID[a.countryId].code }}</template>
                     </span>
                     <span class="muted">{{ eta(a) }}</span>
@@ -211,17 +306,84 @@ const dept = computed(() => (finance.value ? 'governance' : (DEPTS.find((d) => d
         <FinancePanel v-if="game.panel === 'report'" />
         <ShareDialog v-if="game.panel === 'share'" />
         <CeoDialog v-if="game.panel === 'ceo'" />
+        <ProjectsPanel v-if="game.panel === 'projects'" />
         <FirmDialog v-if="game.firmUid !== null" />
 
-        <div v-if="game.panel === 'news'" class="modal-back" @click.self="game.panel = null">
-            <div class="modal" role="dialog" aria-label="News">
+        <div v-if="game.panel === 'news' || memosOpen" class="modal-back" @click.self="game.panel = null">
+            <div class="modal" role="dialog" :aria-label="memosOpen ? 'Memos' : 'News'">
                 <header>
-                    <h2>📰 News</h2>
+                    <h2>{{ memosOpen ? '✉️ Memos' : '📰 News' }}</h2>
                     <button class="btn icon" aria-label="Close" @click="game.panel = null">✕</button>
                 </header>
-                <div v-for="(e, i) in allNews" :key="i" class="news static" :class="e.kind">
-                    <b>{{ dateLabel(e.month) }} — {{ e.title }}</b>
+                <div class="news-filter" role="tablist" aria-label="Kind of news">
+                    <button
+                        role="tab"
+                        :aria-selected="!newsFilter"
+                        :class="{ on: !newsFilter }"
+                        @click="newsFilter = ''"
+                    >
+                        All
+                    </button>
+                    <button
+                        v-for="c in feedCats"
+                        :key="c.id"
+                        role="tab"
+                        :aria-selected="newsFilter === c.id"
+                        :class="{ on: newsFilter === c.id }"
+                        @click="newsFilter = c.id"
+                    >
+                        {{ c.icon }} {{ c.name }} <small>{{ newsCount(c.id) }}</small>
+                    </button>
+                </div>
+                <section
+                    v-if="shownClaims.length && (!newsFilter || newsFilter === (memosOpen ? 'legal' : 'external'))"
+                    class="news-cases"
+                    aria-label="Cases to answer"
+                >
+                    <h3>⚠ Lawsuits to answer</h3>
+                    <div
+                        v-for="c in shownClaims"
+                        :key="c.uid"
+                        class="news static case"
+                        :class="{ major: c.major, last: c.left <= 1 }"
+                    >
+                        <b>
+                            <span class="tag">{{ c.major ? 'Major' : 'Minor' }}</span>
+                            {{ c.icon }} {{ c.title }}<template v-if="c.where"> · {{ c.where }}</template>
+                        </b>
+                        <span>{{ c.text }}</span>
+                        <span class="muted small">
+                            Answer within {{ c.left }} mo, or your lawyers settle it. Contesting takes
+                            {{ RULES.scrutiny.caseMonths }} months and costs {{ money(c.loss) }} if you lose.
+                        </span>
+                        <div class="row">
+                            <button
+                                class="btn primary two-line"
+                                :disabled="game.state.status !== 'playing'"
+                                @click="answerClaim(c.uid, true)"
+                            >
+                                {{ c.settle }}<small>{{ money(c.amount) }}</small>
+                            </button>
+                            <button
+                                class="btn two-line"
+                                :disabled="game.state.status !== 'playing'"
+                                @click="answerClaim(c.uid, false)"
+                            >
+                                {{ c.fight }}<small>{{ c.odds }}% chance</small>
+                            </button>
+                            <button class="btn" @click="openClaim(c)">Details</button>
+                        </div>
+                    </div>
+                </section>
+                <p v-if="!shownNews.length" class="muted small">Nothing of this kind yet.</p>
+                <div v-for="(e, i) in shownNews" :key="i" class="news static" :class="e.kind">
+                    <small class="cat"
+                        >{{ catOf(e.cat).icon }} {{ catOf(e.cat).name }} · {{ dateLabel(e.month) }}</small
+                    >
+                    <b>{{ e.title }}</b>
                     <span>{{ e.text }}</span>
+                    <small v-if="e.from" class="from">— {{ e.from }}</small>
+                    <button v-if="e.go" class="btn memo-go" @click="follow(e.go)">{{ e.go.label }} ›</button>
                 </div>
             </div>
         </div>

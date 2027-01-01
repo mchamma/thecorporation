@@ -93,24 +93,52 @@ export function localAppeal(company: Company, country: CountryDef): number {
     );
 }
 
+/** What one company's offer in one market is made of. Each part multiplies into its pull on buyers. */
+export interface OfferParts {
+    awareness: number;
+    reach: number;
+    /** Product appeal against the reference phone (1 = on par); it counts twice over. */
+    appeal: number;
+    price: number;
+    priceFactor: number;
+    /** The phone's class (index into the class names): a better class holds a higher price. */
+    phoneClass: number;
+    loyalty: number;
+}
+
+/** The parts of a company's offer in a market it sells in: the same figures the split of demand uses. */
+export function offerParts(state: GameState, company: Company, country: CountryDef): OfferParts | null {
+    const pos = company.markets[country.id];
+    if (!pos || !pos.present || company.bankrupt) return null;
+    const price = pos.price * modifierProduct(state, 'price', country.id, company.id);
+    return {
+        awareness: effectiveAwareness(company, country.id),
+        reach: effectiveReach(company, country.id),
+        appeal: localAppeal(company, country) / RULES.appealRef,
+        price,
+        priceFactor: Math.min(
+            RULES.maxPriceFactor,
+            Math.pow(
+                (localRefPrice(state, country) * priceTolerance(company, country.id)) / price,
+                RULES.priceElasticity
+            )
+        ),
+        phoneClass: phoneClass(company),
+        loyalty: loyaltyMult(company, state.month - pos.enteredMonth)
+    };
+}
+
 /** Relative pull of one company's offer in one market. Zero if not present. */
 export function offerScore(state: GameState, company: Company, country: CountryDef): number {
-    const pos = company.markets[country.id];
-    if (!pos || !pos.present || company.bankrupt) return 0;
-    const appeal = localAppeal(company, country) / RULES.appealRef;
-    const loyalty = loyaltyMult(company, state.month - pos.enteredMonth);
-    const price = pos.price * modifierProduct(state, 'price', country.id, company.id);
-    const priceFactor = Math.min(
-        RULES.maxPriceFactor,
-        Math.pow((localRefPrice(state, country) * priceTolerance(company, country.id)) / price, RULES.priceElasticity)
-    );
+    const o = offerParts(state, company, country);
+    if (!o) return 0;
     return (
-        effectiveAwareness(company, country.id) *
-        effectiveReach(company, country.id) *
-        appeal *
-        appeal *
-        priceFactor *
-        loyalty *
+        o.awareness *
+        o.reach *
+        o.appeal *
+        o.appeal *
+        o.priceFactor *
+        o.loyalty *
         // A rival that hired one of the player's officers sells a little better for a while.
         poachBoost(state, company)
     );

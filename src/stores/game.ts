@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { startMusic, stopMusic } from '../services/music';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { alerts } from '../engine/alerts';
 import { objectives as computeObjectives, getPlayer, globalShare } from '../engine/scoring';
 import { applyCommand, createGame, tick } from '../engine/simulation';
@@ -12,16 +12,26 @@ export type MapMode = 'share' | 'awareness' | 'profit' | 'competition' | 'supply
 /** What the map is coloured by; the region panel shows the matching view. */
 export const MAP_MODES: { id: MapMode; name: string }[] = [
     { id: 'share', name: 'Share' },
-    { id: 'awareness', name: 'Awareness' },
+    // Awareness and reach together: who knows the phone, and who can find it in a shop.
+    { id: 'awareness', name: 'Reach' },
     { id: 'profit', name: 'Profit' },
     { id: 'competition', name: 'Rivals' },
     { id: 'supply', name: 'Supply' }
 ];
-export type Panel = Dept | 'finance' | 'report' | 'news' | 'budget' | 'share' | 'ceo' | null;
+const DEPT_IDS: unknown[] = ['growth', 'product', 'operations', 'governance'];
+export type Panel = Dept | 'finance' | 'report' | 'news' | 'memos' | 'budget' | 'share' | 'ceo' | 'projects' | null;
 
 /** Real milliseconds per simulated month at 1x speed. */
 const MONTH_MS = 10_000;
 const FRAME_MS = 100;
+
+/** A department asking Finance for money: what it is for, and the screen to go back to afterwards. */
+export interface FinanceAsk {
+    text: string;
+    /** The department's fund is short (Budgets); otherwise the company is short of cash (Financing). */
+    fund: boolean;
+    back: { panel: Panel; region?: string; tile?: string; label: string };
+}
 
 export const useGameStore = defineStore('game', () => {
     const state = shallowRef<GameState | null>(null);
@@ -36,6 +46,10 @@ export const useGameStore = defineStore('game', () => {
     const panel = ref<Panel>(null);
     /** The screen the budget dialog goes back to when it closes. */
     const budgetBack = ref<Panel>(null);
+    /** The request a department has brought to Finance, while the player is there dealing with it. */
+    const ask = ref<FinanceAsk | null>(null);
+    /** The region whose market-entry project is open. */
+    const entryRegion = ref<string | null>(null);
     /** Region tab shown in the department menus: a region id, or 'hq' for the company-wide teams. */
     const deptRegion = ref('');
     const toast = ref('');
@@ -69,7 +83,7 @@ export const useGameStore = defineStore('game', () => {
 
     /** Warnings worth stopping the clock for when they first appear: the ones that take something away. */
     function urgent(s: GameState) {
-        return alerts(s, getPlayer(s)).filter((a) => /^(short|officer|board|scrutiny)-?/.test(a.key));
+        return alerts(s, getPlayer(s)).filter((a) => /^(officer|board|scrutiny)-?/.test(a.key));
     }
 
     function persist() {
@@ -90,10 +104,18 @@ export const useGameStore = defineStore('game', () => {
             speed.value = 0;
             notify(`Paused: ${fresh.title}, ${fresh.note}`, 8000);
         }
+        // A major case does not pop up, but it is too big to miss at speed: stop, and point at the News.
+        const major = result.events.find((e) => e.title.startsWith('Major case: '));
+        if (major && result.state.status === 'playing') {
+            speed.value = 0;
+            notify(`Paused: ${major.title}. See the Memos.`, 8000);
+        }
         monthProgress.value = 0;
         if (result.state.month % 3 === 0 || result.state.status !== 'playing') persist();
         // A board warning stops the clock for good: the player restarts it once they have dealt with it.
         if (result.state.status !== 'playing' || result.state.warning) speed.value = 0;
+        // Told that buyers are being turned away: the map turns to Supply, where the shortfall shows by region.
+        if (result.state.warning?.kind === 'capacity') mapMode.value = 'supply';
     }
 
     function frame() {
@@ -187,6 +209,29 @@ export const useGameStore = defineStore('game', () => {
         panel.value = dept;
     }
 
+    /** A department that is short of money goes to Finance: Budgets for its fund, Financing for cash. */
+    function meetFinance(request: FinanceAsk) {
+        ask.value = request;
+        focus.value = request.fund ? 'budgets' : 'financing';
+        panel.value = 'finance';
+    }
+    /** Back from Finance to the screen that asked. */
+    function leaveFinance() {
+        const back = ask.value?.back;
+        ask.value = null;
+        if (!back) return;
+        if (back.panel === 'projects') {
+            entryRegion.value = back.region ?? null;
+            panel.value = 'projects';
+        } else if (back.panel && back.panel !== 'finance' && back.region !== undefined && DEPT_IDS.includes(back.panel))
+            openDept(back.panel as Dept, back.region, back.tile ?? '');
+        else panel.value = back.panel;
+    }
+    // The request is dropped as soon as the player goes anywhere but Finance and its budgets.
+    watch(panel, (now) => {
+        if (now !== 'finance' && now !== 'budget') ask.value = null;
+    });
+
     function setSpeed(value: number) {
         speed.value = value;
     }
@@ -204,8 +249,12 @@ export const useGameStore = defineStore('game', () => {
         mapMode,
         panel,
         budgetBack,
+        entryRegion,
         deptRegion,
         openDept,
+        ask,
+        meetFinance,
+        leaveFinance,
         focus,
         firmUid,
         toast,

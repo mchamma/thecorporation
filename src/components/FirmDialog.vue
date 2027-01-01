@@ -66,6 +66,10 @@ function close() {
                     one-off fee of <b>{{ money(offer.fee) }}</b> from the {{ fund }} fund. The closer an action is to
                     done, the less they charge.
                 </p>
+                <p v-if="a.pitch">
+                    🏷 They have time to spare and are offering <b>{{ Math.round(a.pitch.discount * 100) }}% off</b>,
+                    already in the fee above, for {{ a.pitch.left }} more {{ a.pitch.left === 1 ? 'month' : 'months' }}.
+                </p>
                 <p v-if="a.defId === 'nextgen'" class="warn">
                     A rushed launch makes a recall {{ R.rushedMult }} times likelier for its first
                     {{ R.launchMonths }} months.

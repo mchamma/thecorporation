@@ -47,11 +47,22 @@ Last updated: 2026-12-31
 ### An effect of its own for Performance
 
 - **What:** each Performance level cuts the appeal lost per generation behind by 1.
-- **Why:** Design now slows ageing and refreshes the phone; Performance only adds appeal.
+- **Why:** Design now slows aging and refreshes the phone; Performance only adds appeal.
 
 ### "Generations behind" bar
 
 - **What:** a status bar showing how many generations behind the rivals the phone is.
+
+### Quality assurance
+
+- **What:** a new Engineering track, "Quality assurance" (three levels, for example Test lab, Reliability programme, Zero-defect line), that raises a quality score on the phone and so reduces product issues. It competes with Design and Performance for the same team, money and upkeep.
+- **The score:** 0 to 100, drifting toward a target set by the QA level. Pulled down by a new generation launch, a launch finished by a consulting firm, a short-staffed team and each extra factory shift; pushed up by QA levels, time since launch and team skill.
+- **What it replaces:** today's recall odds are four separate multipliers (`recall` in `src/industries/consumer-electronics.ts`: new launch, short-staffed, rushed, cut per Design level). Recall odds would become one function of quality, and Design would stop cutting recall risk.
+- **Below a recall:** low quality also brings smaller issues more often: a higher return rate eating margin, and news such as "Customers report battery faults" that dents awareness a little.
+- **Across generations:** QA is a process, so its levels survive a new generation (unlike Design and Performance). The launch still knocks the score down; a strong QA level brings it back faster.
+- **Visible, not hidden:** show a rough grade (Poor, Fair, Good, Excellent) on the Phone tile, not the number, with the plain consequence ("a recall is about half as likely"). Also a CTO memo when the grade slips to Poor, and the reason named in any recall.
+- **Smaller first step:** just the track and the score feeding recall odds; returns and minor issues later.
+- **Needs:** a balance pass, since taking recall protection off Design changes existing games and returns touch profit.
 
 ## Operations
 
@@ -86,11 +97,19 @@ Last updated: 2026-12-31
 
 - **What:** the inspector is short on a phone, so pictures and buttons fall below the fold. Most layouts have only been checked on desktop.
 
+## The map
+
+### More map animation
+
+- **Built:** the company jet (with the company mark and "CEO · name" above it) flies from the home region to a region while its market entry runs; ships sail from the home region to every region it supplied last month, one to three of them by volume.
+- **Still open:** a jet flight when a CEO lesson action is used (speaking at a conference); an occasional idle flight between regions you sell in.
+- **Rough edges:** routes run between region centres, so ships cross land on some routes (North America to Asia goes over Europe) and the jet leaves from the middle of the home region, not the headquarters city. Real sea lanes would need hand-placed waypoints.
+
 ## Difficulty and balance
 
 ### Balance runs owed
 
-- **What:** these went in without scripted balance games: Design slowing ageing and refreshing age, the phone class (Essential, Signature, Flagship), spare skill shortening projects, and the trend-following forecast.
+- **What:** these went in without scripted balance games: Design slowing aging and refreshing age, the phone class (Essential, Signature, Flagship), spare skill shortening projects, and the trend-following forecast.
 
 ### Retune for free and assigned people
 
@@ -123,3 +142,29 @@ Last updated: 2026-12-31
 
 - **What:** four lessons are built (public speaking, executive training, media training, leadership coaching) with first-guess numbers in `src/rules/ceo.json`. None of the costs, waits or effect sizes have been tested in play.
 - **Ideas not built:** more lessons (negotiation, investor relations); lessons taking the CEO away from other decisions while studied.
+
+## Projects
+
+### Balance the cross-team market entry
+
+- **What:** an entry now needs an ERP system (Audit level 1) and borrows 3 people from the home Operations team and 2 from Legal until it opens (`entryDraw` in `src/rules/staff.json`). The numbers are first guesses.
+- **Open questions:** whether the loan should grow with the size of the region; whether rivals should follow the same rules (they do not today).
+- **Needs:** balance games; only a six-game spot check was run.
+
+## Consulting firms
+
+### Balance firm availability
+
+- **What:** firms now work on one action at a time, rest 6 months after a job, and pitch a 30% discount for 3 months with a 10% chance each month (`firm` in `src/industries/consumer-electronics.ts`). All first guesses, untested in play.
+
+## Finance and Legal
+
+### Balance the Finance team and its fund
+
+- **What:** Finance now has its own home team, which builds and keeps Audit and is paid from the Finance fund. The Finance fund's default share (2%) was set when it paid only the CFO, so it is probably too thin for a team.
+- **Needs:** a look at the default budget split, and balance games.
+
+### A nudge for unanswered cases
+
+- **What:** cases to answer moved from the notifications to the News, so a new case no longer pauses the clock. The badge on News is the only prompt; an unanswered case is settled by the lawyers when its time runs out.
+- **Idea:** a one-off toast when a case arrives, or a pause only when a case is in its last month.

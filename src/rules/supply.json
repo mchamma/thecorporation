@@ -19,6 +19,7 @@
         "costGrowthPerFactory": 0.25,
         "includedLines": 2,
         "maxLines": 4,
+        "spareWarning": 0.5,
         "upkeepPerMonth": 20000
     },
     "line": {

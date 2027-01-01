@@ -1,11 +1,8 @@
-import { COUNTRY_BY_ID } from '../data/countries';
-import { DEPTS } from '../data/initiatives';
 import { RULES } from '../industries/consumer-electronics';
 import { openProblems } from './advisor';
 import { monthsToFiring, moodIndex } from './board';
 import { officerOf, ROLES } from './officers';
 import { SCRUTINY_KINDS } from './scrutiny';
-import { consultantCost, consultants, teamDept, teamRegion } from './staff';
 import { scrutinyBand } from './tracks';
 import type { AdvisorWarning, Company, GameState, Seat } from './types';
 
@@ -47,20 +44,7 @@ export function alerts(state: GameState, p: Company): Alert[] {
         });
     }
 
-    for (const c of p.claims ?? []) {
-        const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
-        out.push({
-            key: `claim-${c.uid}`,
-            icon: kind.icon,
-            title: c.title,
-            note: `answer in ${mo(c.left)} or it settles for $${Math.round(c.amount / 1000)}k`,
-            tone: c.left <= 1 ? 'bad' : 'warn',
-            progress: 1 - c.left / c.total,
-            panel: 'governance',
-            region: c.countryId ?? home,
-            focus: `claim:${c.uid}`
-        });
-    }
+    // Cases waiting for an answer are in the News, where they can be settled or contested.
 
     for (const c of p.cases) {
         const kind = SCRUTINY_KINDS.find((k) => k.id === c.kind)!;
@@ -77,23 +61,7 @@ export function alerts(state: GameState, p: Company): Alert[] {
         });
     }
 
-    for (const key of Object.keys(p.shortMonths)) {
-        const hired = consultants(p, key);
-        if (!hired) continue;
-        const dept = teamDept(key);
-        const region = COUNTRY_BY_ID[teamRegion(key)] ? teamRegion(key) : home;
-        const code = COUNTRY_BY_ID[teamRegion(key)]?.code;
-        out.push({
-            key: `short-${key}`,
-            icon: '👥',
-            title: `${DEPTS.find((d) => d.id === dept)!.name}${code ? ` · ${code}` : ''}: ${hired} ${hired === 1 ? 'consultant' : 'consultants'}`,
-            note: `$${Math.round(consultantCost(p, key) / 1000)}k/mo until you hire`,
-            tone: 'warn',
-            progress: 1,
-            panel: dept,
-            region
-        });
-    }
+    // Consultants covering for a short team are reported in an internal memo and on the team's own screen.
 
     for (const dept of Object.keys(ROLES) as Seat[]) {
         const o = officerOf(p, dept);

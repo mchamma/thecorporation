@@ -56,6 +56,21 @@ const layout = computed(() => {
     }));
     return { per, seats };
 });
+/** What the colours mean, for the ones on show: laid out left to right along the bottom. */
+const legend = computed(() => {
+    const items = [
+        { label: 'Assigned', color: '#338ced', show: props.upkeep > 0 },
+        { label: 'Building', color: '#8b6fe8', show: props.building > 0 },
+        { label: 'Free', color: '#cfe0f5', show: true },
+        { label: 'Consultant', color: '#8794a5', show: props.need > props.people }
+    ].filter((i) => i.show);
+    let x = 16;
+    return items.map((i) => {
+        const at = x;
+        x += 18 + i.label.length * 6;
+        return { ...i, x: at };
+    });
+});
 /** One star per skill step: held, being trained for, on offer, or not yet. */
 const stars = computed(() =>
     Array.from({ length: props.top + 1 }, (_, i) =>
@@ -73,11 +88,11 @@ const stars = computed(() =>
 <template>
     <svg
         class="team-art"
-        viewBox="0 0 260 200"
+        viewBox="0 0 260 218"
         role="img"
         :aria-label="`Team of ${people}${need > people ? `, ${need - people} consultants covering` : ''}, skill ${skillName}`"
     >
-        <rect x="1" y="1" width="258" height="198" rx="16" fill="#141c27" stroke="#2c3848" stroke-width="2" />
+        <rect x="1" y="1" width="258" height="216" rx="16" fill="#141c27" stroke="#2c3848" stroke-width="2" />
         <text x="16" y="28" class="ta-value">{{ skillName }}</text>
         <text x="244" y="28" text-anchor="end" class="ta-stars">
             <tspan v-for="(s, i) in stars" :key="i" :class="s">{{ s === 'none' ? '☆' : '★' }}</tspan>
@@ -106,5 +121,9 @@ const stars = computed(() =>
         <text v-if="layout.per > 1" x="244" y="186" text-anchor="end" class="ta-label">
             1 figure = {{ layout.per }} people
         </text>
+        <g v-for="l in legend" :key="l.label" class="ta-key">
+            <rect :x="l.x" y="197" width="9" height="9" rx="2" :fill="l.color" />
+            <text :x="l.x + 13" y="205">{{ l.label }}</text>
+        </g>
     </svg>
 </template>

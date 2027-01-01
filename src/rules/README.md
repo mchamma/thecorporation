@@ -31,7 +31,7 @@ Borrowing (`finance`):
 | `perComplianceLevel`, `perAuditLevel` | Points off the rate for each level (company-wide average, rounded down)       |
 | `perYearInBusiness`, `maturityYears`  | Points off for each full year in business, and the number of years that count |
 | `minInterestRate`                     | The lowest the rate can go before any scrutiny penalty                        |
-| `loanRounding`                        | "Borrow and buy" rounds the loan up to a multiple of this                     |
+| `loanRounding`                        | A loan sized to cover a purchase is rounded up to a multiple of this (rivals) |
 
 The starting factory is `home` in supply.json, and the starting team size is `startingTeam` in staff.json.
 
@@ -70,6 +70,8 @@ How fast the two rival companies grow.
 | `layoffBoardPenalty`  | Board confidence lost per round of layoffs                                                                          |
 | `maxParallelProjects` | Most projects one team can run side by side                                                                         |
 | `skillSpeed`          | Share of a project's planned time saved for each skill step the team has above what the level needs                 |
+
+`entryDraw` is the number of people each home team lends to a market entry while it runs, by department (`governance` is the Legal team). They cannot build anything else until the market opens.
 
 ### projects
 
@@ -164,6 +166,7 @@ Every region the player sells in has its own factory and its own stock. A region
 | `expansionShare`          | An expansion adds this share of the region's current capacity (0.5 = +50%)                                                                           |
 | `minExpansionUnits`       | ...but never fewer units than this, which is also the size of a region's first factory                                                               |
 | `shippingCostPerUnit`     | Freight per phone shipped from the home region to cover another region's unmet demand                                                                |
+| `factory.spareWarning`    | Asking for another factory while this share (or more) of the line slots here is empty brings an "are you sure?" first                                |
 | `shipFromHomeByDefault`   | Whether a newly entered region has shipping from home switched on                                                                                    |
 | `shortageCostIncrease`    | How much a component shortage raises unit cost (0.16 = 16%), before Supply resilience                                                                |
 

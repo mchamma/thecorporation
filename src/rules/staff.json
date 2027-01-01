@@ -7,6 +7,7 @@
     "layoffBoardPenalty": 1,
     "maxParallelProjects": 3,
     "skillSpeed": 0.1,
+    "entryDraw": { "operations": 3, "governance": 2 },
     "skills": [
         {
             "name": "Entry Level",
